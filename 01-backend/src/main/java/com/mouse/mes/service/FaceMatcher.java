@@ -4,6 +4,8 @@ import java.nio.ByteBuffer;
 import java.util.OptionalLong;
 
 final class FaceMatcher {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(FaceMatcher.class);
+    private int candidateCount;
     private final float[] probe;
     private double best = Double.NEGATIVE_INFINITY;
     private double second = Double.NEGATIVE_INFINITY;
@@ -20,6 +22,7 @@ final class FaceMatcher {
         float[] candidate = new float[probe.length];
         ByteBuffer.wrap(embedding).asFloatBuffer().get(candidate);
         candidate = normalized(candidate);
+        candidateCount++;
         double score = 0;
         for (int i = 0; i < probe.length; i++) {
             score += (double) probe[i] * candidate[i];
@@ -37,6 +40,8 @@ final class FaceMatcher {
         if (!(threshold > 0 && threshold <= 1 && margin > 0 && margin <= 2)) {
             throw new IllegalArgumentException("Invalid face matching thresholds");
         }
+        LOG.info("Face matching candidates={}, best={}, runnerUp={}, threshold={}, margin={}",
+                candidateCount, best, second, threshold, margin);
         return best >= threshold && best - second >= margin
                 ? OptionalLong.of(bestUser) : OptionalLong.empty();
     }

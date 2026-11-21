@@ -1,6 +1,7 @@
 import base64
 import binascii
 import hmac
+import logging
 import os
 from pathlib import Path
 from threading import Lock
@@ -156,10 +157,14 @@ def extract(frame):
     face = select_face(detected, image.shape[1], image.shape[0])
     box = face["facial_area"]
     antispoof_model = modeling.build_model(task="spoofing", model_name="Fasnet")
-    is_real, _ = antispoof_model.analyze(
+    is_real, live_score = antispoof_model.analyze(
         img=image, facial_area=(box["x"], box["y"], box["w"], box["h"])
     )
     if is_real is not True:
+        logging.getLogger("waitress").warning(
+            "Face liveness rejected: score=%.4f, face_width=%d, face_height=%d",
+            live_score, box["w"], box["h"]
+        )
         raise CaptureRejected("活体检测未通过，请本人正对镜头并改善光线后重试")
     # Reuse the aligned RGB crop so detection and embedding use the same face.
     faces = DeepFace.represent(img_path=face["face"], model_name="SFace",

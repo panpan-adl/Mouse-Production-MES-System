@@ -10,19 +10,20 @@
 4. Spring Boot 设置 MES_FACE_ENABLED=true。MES_FACE_ENDPOINT 默认是 http://127.0.0.1:8091。
 5. Spring Boot 设置 MES_FACE_KEY 为独立生成的 32 字节 Base64 密钥。重启时沿用同一个值，否则已有模板需要重新录入。密钥和本机配置留在仓库之外。
 6. 显式设置 MES_FACE_THRESHOLD 和 MES_FACE_MARGIN。隔离联调可分别从 0.80 和 0.10 开始，真实样本校准后再决定验收值。
-7. 将 02-frontend-web/.env.example 复制为同目录的 .env.local，然后重启 npm run dev。Vite 每次启动会读取这个文件。打开 localhost:5173/login，摄像头使用本机回环地址或 HTTPS。
+7. Windows 本机使用下方的自动启动配置。其他环境可设置 VITE_FACE_LOGIN=1 并单独部署推理服务。
 
-## Windows 本机启动
+## Windows 本机自动启动
 
-从仓库根目录执行以下命令。第一次安装依赖后，日常启动只执行最后一行，并保持推理终端运行。
+首次配置时，在项目根目录安装推理依赖：
 
 ```powershell
 py -3.13 -m venv 09-face-inference/.venv
 .\09-face-inference\.venv\Scripts\python.exe -m pip install -r 09-face-inference/requirements.txt
-powershell -NoProfile -ExecutionPolicy Bypass -File .\09-face-inference\Start-FaceInference.ps1
 ```
 
-推理脚本读取当前终端的 MES_FACE_SECRET，也可读取本地 01-backend/config/application.properties 中的 mes.face.secret。Spring Boot 和前端仍从本仓库各自的目录启动。已有模板需沿用原密钥。
+在本机的 01-backend/config/application.properties 保存 mes.face.enabled=true、mes.face.secret、mes.face.key、mes.face.threshold、mes.face.margin。已有模板需沿用原密钥。该配置由 Git 忽略。
+
+日常照常启动 Java 后端，并在 02-frontend-web 执行 npm run dev。Vite 读取本机的人脸开关，并在 8091 无服务时启动本仓库的推理脚本。模型加载后即可使用 localhost:5173/login。
 
 ## 验收
 
@@ -32,3 +33,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\09-face-inference\Start-Fa
 - 检查推理服务不可用时密码登录可用。恢复推理服务后重新录入或登录。
 - 记录成功率、误认、误拒、响应时间分位数、并发数和测试样本条件。首次模型权重下载单独计时。
 - 人脸模板保存在验收库，验证完成后通过安全中心解绑。
+
+## Windows 配置入口
+
+在项目根目录双击“配置人脸环境.cmd”。需先安装 Python 3.13 64 位及 Python Launcher。脚本创建本仓库内的 .venv、安装并检查依赖、生成缺失的本机密钥，已有密钥会保留。网络下载失败后可重新执行。新数据库仍需先执行 04-database/face_login.sql。配置完成后重新启动 IDEA 后端和 VS Code 前端。阈值 0.80/0.10 为联调初始值，真人识别可靠性尚待校准。
