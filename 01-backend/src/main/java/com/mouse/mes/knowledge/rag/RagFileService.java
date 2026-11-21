@@ -70,10 +70,16 @@ public class RagFileService {
             throw new IllegalArgumentException("文件名或大小无效，最大2MB");
         filename = filename.replace('\\','/'); filename = filename.substring(filename.lastIndexOf('/')+1);
         String safeName = filename;
+        String hash = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
         Path storage = root.resolve(UUID.randomUUID() + ".bin");
         Files.write(storage, bytes, StandardOpenOption.CREATE_NEW);
         try {
             tx.executeWithoutResult(s -> {
+                // Serialize the short admission transaction across all backend instances.
+                // Parsing and model calls happen only after duplicate checks have committed.
+                db.update("INSERT IGNORE INTO rag_upload_guard(owner) VALUES(?)",owner);
+                db.queryForMap("SELECT owner FROM rag_upload_guard WHERE owner=? FOR UPDATE",owner);
+                rejectDuplicate(owner,id,safeName,hash);
                 db.update("INSERT IGNORE INTO rag_document(owner,document_id) VALUES(?,?)", owner,id);
                 var doc = db.queryForMap("SELECT * FROM rag_document WHERE owner=? AND document_id=? FOR UPDATE",owner,id);
                 if (((Number)doc.get("version")).intValue()+1 != version)
@@ -81,10 +87,33 @@ public class RagFileService {
                 var pending = db.queryForObject("SELECT COUNT(*) FROM rag_revision WHERE owner=? AND document_id=? AND status IN ('UPLOADED','INDEXING')",Integer.class,owner,id);
                 if (pending != null && pending > 0) throw new IllegalArgumentException("此文件正在索引，请等待完成");
                 db.update("INSERT INTO rag_revision(owner,document_id,version,title,filename,storage_path,status,build_id) VALUES(?,?,?,?,?,?,'UPLOADED',?)",owner,id,version,title,safeName,storage.toString(),UUID.randomUUID().toString());
+                db.update("INSERT INTO rag_file_hash(owner,document_id,version,sha256) VALUES(?,?,?,?)",owner,id,version,hash);
                 db.update("UPDATE rag_document SET version=?,deleted=FALSE WHERE owner=? AND document_id=?",version,owner,id);
             });
         } catch (Exception e) { Files.deleteIfExists(storage); throw e; }
         return process(owner,id,version);
+    }
+    private void rejectDuplicate(long owner,String id,String filename,String hash) {
+        var rows=db.queryForList("SELECT r.document_id,r.version,r.filename,r.storage_path,h.sha256 FROM rag_document d JOIN rag_revision r ON r.owner=d.owner AND r.document_id=d.document_id AND (r.version=d.version OR r.version=d.active_version) LEFT JOIN rag_file_hash h ON h.owner=r.owner AND h.document_id=r.document_id AND h.version=r.version WHERE d.owner=? AND d.deleted=FALSE AND r.action='UPSERT'",owner);
+        for(var row:rows) {
+            boolean sameDocument=id.equals(row.get("document_id"));
+            if(!sameDocument&&filename.equalsIgnoreCase(row.get("filename").toString()))
+                throw new IllegalArgumentException("已存在同名文件，请使用该文件的“替换原件”更新，无需重复上传。");
+            String storedHash=Objects.toString(row.get("sha256"),"");
+            if(storedHash.isEmpty()) {
+                // Existing installations need no data rewrite at startup.
+                try {
+                    Path path=storedPath(row);
+                    if(Files.isRegularFile(path)) {
+                        storedHash=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
+                        db.update("INSERT INTO rag_file_hash(owner,document_id,version,sha256) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE sha256=VALUES(sha256)",owner,row.get("document_id"),row.get("version"),storedHash);
+                    }
+                } catch(Exception e) {throw new IllegalStateException("暂时无法检查现有文件，请稍后重试",e);}
+            }
+            if(hash.equals(storedHash))throw new IllegalArgumentException(sameDocument?
+                    "所选文件与当前文件内容相同，无需重复上传；失败的版本请点击“重试同步”。":
+                    "文件已存在（"+row.get("filename")+"），内容相同，无需重复上传。");
+        }
     }
     public Map<String,Object> retry(long owner, String id, int version) throws Exception {
         var rev = revision(owner,id,version);

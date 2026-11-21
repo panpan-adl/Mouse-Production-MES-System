@@ -22,13 +22,13 @@ const base=process.env.KNOWLEDGE_UI_URL||'http://127.0.0.1:5173',out='.runtime/k
   await route.fulfill({status,json:{code:status,msg,data}});
  });
  try{
-  await page.goto(base+'/knowledge');const lab=page.locator('.knowledge-lab');await lab.waitFor();
+  await page.goto(base+'/knowledge?section=experiments');const lab=page.locator('.knowledge-lab');await lab.waitFor();
   await lab.getByLabel('同题对比问题').fill('工序设备谁负责？');await lab.getByRole('button',{name:'运行三模式对比',exact:true}).click();await lab.locator('.compare-grid article').nth(2).waitFor();
   assert.equal(await lab.locator('.compare-grid article').count(),3);await lab.getByText('嵌入模型调用已达上限',{exact:true}).waitFor();checks.push('对比保留一个模式失败及另外两个成功结果');
   let downloaded=page.waitForEvent('download');await lab.getByRole('button',{name:'导出对比结果',exact:true}).click();await(await downloaded).saveAs(out+'/comparison.json');assert.equal(JSON.parse(fs.readFileSync(out+'/comparison.json','utf8')).results[0].success,false);checks.push('导出保留真实失败标记和耗时');
   await lab.getByRole('button',{name:'检索评估',exact:true}).click();await lab.getByRole('button',{name:'运行所选评估',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.eval-result').length===2&&!Array.from(document.querySelectorAll('button')).some(b=>b.textContent.includes('当前问题完成后停止')));
   assert.equal(messages,2);await lab.getByText('真实调用限额示例',{exact:true}).waitFor();downloaded=page.waitForEvent('download');await lab.getByRole('button',{name:'导出评估报告',exact:true}).click();await(await downloaded).saveAs(out+'/evaluation.json');const report=JSON.parse(fs.readFileSync(out+'/evaluation.json','utf8'));assert.equal(report.summary.errors,1);assert.equal(report.summary.succeeded,1);assert.equal(report.summary.manualReviewed,0);checks.push('评估遇到限额停止，成功和错误分别统计，不冒充人工正确率');
-  await page.getByLabel('连续追问',{exact:true}).check();await page.getByLabel('知识库问题').fill('点胶机由谁负责？');await page.getByRole('button',{name:'提问',exact:true}).click();await page.locator('.chat-turn').first().waitFor();
+  await page.locator('.knowledge-section-nav a').nth(2).click();await page.getByLabel('连续追问',{exact:true}).check();await page.getByLabel('知识库问题').fill('点胶机由谁负责？');await page.getByRole('button',{name:'提问',exact:true}).click();await page.locator('.chat-turn').first().waitFor();
   await page.getByLabel('知识库问题').fill('它呢？');await page.getByRole('button',{name:'提问',exact:true}).click();await page.getByText('追问资料范围或版本已变化，请开启新话题',{exact:true}).waitFor();assert.equal(contexts[0],null);assert.equal(contexts[1],'fixture-context-1');checks.push('追问携带服务端会话编号，资料变化后显示重新开话题提示');
   await page.getByRole('button',{name:'开启新话题',exact:true}).click();await page.getByRole('button',{name:'提问',exact:true}).click();await page.locator('.chat-turn').nth(1).waitFor();assert.equal(contexts[2],null);
   await page.getByRole('button',{name:'清空本页对话',exact:true}).click();await page.getByLabel('知识库问题').fill('设备做什么点检？');await page.getByRole('button',{name:'提问',exact:true}).click();await page.locator('.chat-turn').first().waitFor();assert.equal(contexts[3],null);checks.push('新话题和清空对话均撤销浏览器的旧上下文引用');

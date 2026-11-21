@@ -35,7 +35,7 @@ const output = '.runtime/knowledge-ui';
     await route.fulfill({ json: { code: 200, msg: 'success', data } });
   });
   try {
-    await page.goto(base + '/knowledge');
+    await page.goto(base + '/knowledge?section=graph');
     await page.getByText('知识库尚未启用。', { exact: false }).waitFor();
     assert(await page.getByRole('button', { name: '导入资料', exact: true }).isDisabled()); checks.push('模块未启用时显示说明并禁用导入');
     enabled = true; await page.getByRole('button', { name: '检测连接' }).click();

@@ -65,6 +65,8 @@ class UnifiedKnowledgeIntegrationTest {
         try {
             assertEquals("READY",files.upload(owner,id1,1,"工艺","a.txt","点胶工序使用点胶机。".getBytes(StandardCharsets.UTF_8)).get("status"));
             assertEquals("READY",files.upload(owner,id2,1,"点检","b.txt","点胶机负责人是张师傅。".getBytes(StandardCharsets.UTF_8)).get("status"));
+            assertThrows(IllegalArgumentException.class,()->files.upload(owner,"duplicate-name",1,"同名副本","a.txt","不同的正文。".getBytes(StandardCharsets.UTF_8)));
+            assertThrows(IllegalArgumentException.class,()->files.upload(owner,"duplicate-content",1,"改名副本","renamed.txt","点胶工序使用点胶机。".getBytes(StandardCharsets.UTF_8)));
             var docs=repository.list(owner);assertEquals(2,docs.size());
             for(var doc:docs)for(var chunk:doc.chunks())assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM rag_vector WHERE owner=? AND chunk_id=? AND version=?",Integer.class,owner,chunk.id(),doc.version()));
             for(String mode:List.of("RAG","GRAPHRAG","HYBRID")) {

@@ -6,6 +6,13 @@ import PrivateFileLibrary from '@/components/PrivateFileLibrary.vue'
 import KnowledgeGraphCanvas from '@/components/KnowledgeGraphCanvas.vue'
 import KnowledgeLab from '@/components/KnowledgeLab.vue'
 import request from '@/utils/request'
+import { RouterLink, useRoute } from 'vue-router'
+
+const route = useRoute()
+const activeSection = computed(() => {
+  const section = route.query.section || route.hash.replace('#knowledge-', '')
+  return section === 'experiments' || section === 'graph' ? section : 'files'
+})
 
 interface Doc { documentId: string; title: string; version: number; chunkCount: number }
 interface Fact { source: string; target: string; relation: string; quote: string; chunkId: string }
@@ -147,22 +154,22 @@ onMounted(() => load())
         <div class="hero-symbol"><Network :size="30" /></div>
         <div class="hero-copy"><p class="eyebrow">智能与提醒 / 知识工作台</p><h1>私有知识图谱</h1><p>从私有资料中发现实体与关系，让每一次回答都有据可查。</p></div>
         <span class="private-tag"><ShieldCheck :size="15" /> 我的私有知识库</span>
+      <nav class="knowledge-section-nav" aria-label="知识工作台区域导航"><RouterLink :to="{query:{...route.query,section:'files'},hash:''}" :class="{active:activeSection==='files'}" :aria-current="activeSection==='files'?'page':undefined"><FileText :size="16" /><span>文件资料库</span></RouterLink><RouterLink :to="{query:{...route.query,section:'experiments'},hash:''}" :class="{active:activeSection==='experiments'}" :aria-current="activeSection==='experiments'?'page':undefined"><BookOpen :size="16" /><span>知识实验与关联分析</span></RouterLink><RouterLink :to="{query:{...route.query,section:'graph'},hash:''}" :class="{active:activeSection==='graph'}" :aria-current="activeSection==='graph'?'page':undefined"><Network :size="16" /><span>知识图谱与问答</span></RouterLink></nav>
       </header>
-      <nav class="knowledge-section-nav" aria-label="知识工作台区域导航"><a href="#knowledge-files"><FileText :size="16" /><span>文件资料库<small>上传原件与版本管理</small></span></a><a href="#knowledge-experiments"><BookOpen :size="16" /><span>知识实验与关联分析<small>模式对比、差异与评估</small></span></a><a href="#knowledge-graph"><Network :size="16" /><span>知识图谱与问答<small>关系溯源与连续追问</small></span></a></nav>
+
       <div v-if="error" class="feedback error" role="alert">{{ error }}</div>
       <div v-if="notice" class="feedback success" role="status">{{ notice }}</div>
       <div v-if="status && !status.enabled" class="feedback warning">知识库尚未启用。请按照任务三部署说明配置服务，再点击检测连接。</div>
-      <div class="connection-bar"><span :class="{ready:status?.modelConfigured}"><i />{{status?.modelConfigured ? `模型：${status.model}` : '大模型待配置'}} · {{modelConnection}}</span><span>Neo4j：{{status?.neo4j || '未检测'}}</span><button :disabled="busy || !status?.enabled || !status?.modelConfigured" @click="probeModel">测试模型</button><button :disabled="busy" @click="load(true)"><RefreshCw :size="14" />检测连接</button></div>
-      <p class="knowledge-help"><BookOpen :size="15" /><span>首次使用可按步骤导入样例、查看图谱并测试问答。</span><a href="/knowledge-manual-test-pack.zip" download="任务三手工测试包.zip">下载操作指南与测试文件</a></p>
-      <PrivateFileLibrary id="knowledge-files" v-if="status?.enabled" :disabled="busy||labBusy" @managed="managedFiles=$event" @working="libraryBusy=$event" @changed="libraryChanged" />
-      <KnowledgeLab id="knowledge-experiments" v-if="status?.enabled" :documents="docs" :disabled="busy||libraryBusy" @working="labBusy=$event" @changed="load()" @types="entityTypes=$event" />
-      <div id="knowledge-graph" class="knowledge-grid">
+      <div v-show="activeSection==='graph'" class="connection-bar"><span :class="{ready:status?.modelConfigured}"><i />{{status?.modelConfigured ? `模型：${status.model}` : '大模型待配置'}} · {{modelConnection}}</span><span>Neo4j：{{status?.neo4j || '未检测'}}</span><button :disabled="busy || !status?.enabled || !status?.modelConfigured" @click="probeModel">测试模型</button><button :disabled="busy" @click="load(true)"><RefreshCw :size="14" />检测连接</button></div>
+      <PrivateFileLibrary v-show="activeSection==='files'" id="knowledge-files" v-if="status?.enabled" :disabled="busy||labBusy" @managed="managedFiles=$event" @working="libraryBusy=$event" @changed="libraryChanged" />
+      <KnowledgeLab v-show="activeSection==='experiments'" id="knowledge-experiments" v-if="status?.enabled" :documents="docs" :disabled="busy||libraryBusy" @working="labBusy=$event" @changed="load()" @types="entityTypes=$event" />
+      <div v-show="activeSection==='graph'" id="knowledge-graph" class="knowledge-grid">
         <aside class="library panel">
           <div class="section-heading"><h2><BookOpen :size="17" />私有资料</h2><span>{{docs.length}} 份</span></div>
           <p class="muted intro">导入工艺、SOP与设备说明，构建属于你的制造知识图谱。</p>
           <button class="primary import-button" :disabled="busy || libraryBusy || !status?.enabled" @click="newDocument"><Plus :size="16" />导入资料</button>
           <div v-if="!docs.length" class="empty-library"><FileText :size="30" /><p>还没有知识资料</p><small>支持文本和 Markdown</small></div>
-          <article v-for="doc in docs" :key="doc.documentId" class="document-card"><FileText :size="18" /><div><h3>{{doc.title}}</h3><small>版本 {{doc.version}} · {{doc.chunkCount}} 个片段</small><small v-if="managedFiles.includes(doc.documentId)" class="block">通过上方文件库管理原件及索引</small><div v-else class="doc-actions"><button :disabled="busy||libraryBusy" @click="editDocument(doc)"><Pencil :size="12" />更新</button><button :disabled="busy||libraryBusy" @click="deleting=doc"><Trash2 :size="12" />删除</button></div></div></article>
+          <article v-for="doc in docs" :key="doc.documentId" class="document-card"><FileText :size="18" /><div><h3>{{doc.title}}</h3><small>版本 {{doc.version}} · {{doc.chunkCount}} 个片段</small><small v-if="managedFiles.includes(doc.documentId)" class="block">请在文件资料库中管理原件</small><div v-else class="doc-actions"><button :disabled="busy||libraryBusy" @click="editDocument(doc)"><Pencil :size="12" />更新</button><button :disabled="busy||libraryBusy" @click="deleting=doc"><Trash2 :size="12" />删除</button></div></div></article>
           <div v-for="item in pendingCleanup" :key="item.documentId" class="cleanup"><p>文件已退出检索，图数据库清理待重试。</p><button :disabled="busy" @click="remove(item.documentId,item.version)">重试清理</button></div>
           <footer class="library-foot"><ShieldCheck :size="15" /><span>仅检索当前登录用户的资料；更新与删除会切换可检索版本。</span></footer>
         </aside>
@@ -199,8 +206,8 @@ onMounted(() => load())
 
 <style scoped>
 .knowledge-page{--knowledge-ink:var(--module-ink,#594a37);--knowledge-muted:var(--module-muted,#958875);--knowledge-line:var(--module-line,#e7dfd2);--knowledge-accent:var(--business-accent,#92734c);--knowledge-soft:var(--module-soft,#f4ede1);--knowledge-surface:#fffdf9;color:var(--knowledge-ink)}
-.knowledge-help{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;margin:0 0 16px;border:1px solid var(--knowledge-line);border-radius:7px;background:var(--knowledge-soft);font-size:12px;color:var(--knowledge-muted)}.knowledge-help svg{color:var(--knowledge-accent);flex-shrink:0}.knowledge-help a{color:var(--knowledge-accent);text-decoration:underline;text-underline-offset:3px;margin-left:auto}
-.knowledge-section-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0 22px}.knowledge-section-nav a{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--knowledge-line);border-radius:8px;background:var(--knowledge-surface);color:var(--knowledge-ink);font-size:13px;text-decoration:none}.knowledge-section-nav a:hover{background:var(--knowledge-soft);border-color:#cdb99b}.knowledge-section-nav svg{color:var(--knowledge-accent);flex-shrink:0}.knowledge-section-nav small{display:block;font-size:11px;color:var(--knowledge-muted);margin-top:4px}#knowledge-files,#knowledge-experiments,#knowledge-graph{scroll-margin-top:82px}
+
+.knowledge-section-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0 22px}.knowledge-section-nav a{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--knowledge-line);border-radius:8px;background:var(--knowledge-surface);color:var(--knowledge-ink);font-size:13px;text-decoration:none}.knowledge-section-nav a:hover{background:var(--knowledge-soft);border-color:#cdb99b}.knowledge-section-nav a.active{background:var(--knowledge-soft);border-color:var(--knowledge-accent);box-shadow:inset 0 0 0 1px var(--knowledge-accent)}.knowledge-section-nav a:focus-visible{outline:2px solid var(--knowledge-accent);outline-offset:3px}.knowledge-section-nav svg{color:var(--knowledge-accent);flex-shrink:0}.knowledge-section-nav small{display:block;font-size:11px;color:var(--knowledge-muted);margin-top:4px}#knowledge-files,#knowledge-experiments,#knowledge-graph{scroll-margin-top:82px}
 
 .followup-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--knowledge-muted);margin-bottom:12px}.followup-controls label{display:flex;gap:6px;align-items:center}.followup-controls button{color:var(--knowledge-accent);border:1px solid var(--knowledge-line);border-radius:5px;padding:5px 9px}
 
@@ -216,4 +223,12 @@ onMounted(() => load())
 .knowledge-hero{padding:24px 26px;border:1px solid var(--knowledge-line);border-radius:12px;background:linear-gradient(115deg,#faf7f1,#f2e9da);box-shadow:none}.hero-symbol{width:50px;height:50px;border:1px solid #d8c8b1;border-radius:9px;background:#f3eadc;color:var(--knowledge-accent);box-shadow:none}.hero-copy h1{font-size:26px;color:var(--knowledge-ink);letter-spacing:0;font-weight:650}.hero-copy p,.private-tag{color:var(--knowledge-muted)}.eyebrow{color:var(--knowledge-accent);letter-spacing:.06em}.panel{background:var(--knowledge-surface);border-color:var(--knowledge-line);box-shadow:none}.connection-bar{padding:12px 0;color:var(--knowledge-muted);font-size:12px}.primary{background:var(--knowledge-accent);border:1px solid var(--knowledge-accent);border-radius:7px;box-shadow:none}.primary:hover{background:var(--business-accent-hover,#795d3c)}.workspace-tabs button.active{color:var(--knowledge-accent);border-color:var(--knowledge-accent)}.graph-toolbar input,.entity-search input,.question-row textarea,.mode-row select{background:var(--knowledge-surface);color:var(--knowledge-ink);border-color:var(--knowledge-line)}.graph-empty{color:var(--knowledge-muted)}.graph-empty>div{background:var(--knowledge-soft);color:var(--knowledge-accent)}.source-card,.document-card{border-color:var(--knowledge-line)}.user-question{background:#f4eee4;color:var(--knowledge-ink)}.feedback{font-size:13px}.editor,.confirm{background:var(--knowledge-surface);color:var(--knowledge-ink)}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #b69a73;outline-offset:2px}
 @media(max-width:720px){.knowledge-section-nav{grid-template-columns:1fr;gap:8px}.knowledge-section-nav a{padding:10px 12px}.knowledge-section-nav small{display:none}.hero-copy h1{font-size:22px}.knowledge-hero{padding:18px}}
 .knowledge-page{color:var(--knowledge-ink)}.graph-canvas{background:radial-gradient(#e4d8c6 .7px,transparent .7px) #fcfaf6;background-size:18px 18px}.hero-copy>p:last-child{color:var(--knowledge-muted)}
+
+/* Keep module navigation inside the page heading. */
+.knowledge-hero{display:grid;grid-template-columns:50px minmax(0,1fr) auto;column-gap:20px;row-gap:14px;padding-bottom:0}
+.knowledge-section-nav{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:8px 24px;margin:0}
+.knowledge-section-nav a{gap:7px;padding:11px 0 13px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--knowledge-muted);white-space:nowrap}
+.knowledge-section-nav a:hover{background:transparent;border-bottom-color:#cdb99b;color:var(--knowledge-accent)}
+.knowledge-section-nav a.active{background:transparent;border-bottom-color:var(--knowledge-accent);box-shadow:none;color:var(--knowledge-accent);font-weight:600}
+@media(max-width:720px){.knowledge-hero{grid-template-columns:44px minmax(0,1fr);column-gap:12px;row-gap:12px;padding-bottom:0}.knowledge-section-nav{grid-column:1/-1;gap:0 16px}.knowledge-section-nav a{font-size:12px;padding:10px 0}.knowledge-section-nav svg{width:14px;height:14px}}
 </style>

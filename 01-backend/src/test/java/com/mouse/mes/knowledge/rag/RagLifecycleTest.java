@@ -40,6 +40,45 @@ class RagLifecycleTest {
         vectors=new RagVectorService(db,model,new ObjectMapper());
     }
     byte[] text(String value){return value.getBytes(StandardCharsets.UTF_8);}
+    @Test void duplicateNamesAndRenamedCopiesAreRejectedBeforeModelCalls() throws Exception {
+        byte[] content=text("设备由甲负责。");
+        files.upload(1,"original",1,"资料","sop.txt",content);
+        int calls=model.embeddingCalls;
+        assertTrue(assertThrows(IllegalArgumentException.class,()->files.upload(1,"copy",1,"重复","SOP.TXT",text("不同内容"))).getMessage().contains("同名文件"));
+        assertTrue(assertThrows(IllegalArgumentException.class,()->files.upload(1,"renamed",1,"改名","copy.txt",content)).getMessage().contains("内容相同"));
+        assertTrue(assertThrows(IllegalArgumentException.class,()->files.upload(1,"original",2,"未改变","sop.txt",content)).getMessage().contains("无需重复上传"));
+        assertEquals(calls,model.embeddingCalls);
+        assertEquals(1,files.list(1).size());
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM rag_revision WHERE owner=1",Integer.class));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM rag_document WHERE owner=1",Integer.class));
+        assertEquals("READY",files.upload(1,"original",2,"更新","sop.txt",text("设备改由乙负责。")).get("status"));
+        assertEquals("READY",files.upload(2,"isolated",1,"其他用户","sop.txt",content).get("status"));
+        files.delete(1,"original",3);
+        assertEquals("READY",files.upload(1,"after-delete",1,"重新上传","sop.txt",content).get("status"));
+    }
+    @Test void existingFilesWithoutHashesAreAlsoDeduplicated() throws Exception {
+        byte[] content=text("旧版本安装中已经存在的文件。");
+        files.upload(1,"legacy",1,"旧资料","legacy.txt",content);
+        db.update("DELETE FROM rag_file_hash");
+        int calls=model.embeddingCalls;
+        assertThrows(IllegalArgumentException.class,()->files.upload(1,"copy",1,"副本","renamed.txt",content));
+        assertEquals(calls,model.embeddingCalls);
+        assertEquals(1,files.list(1).size());
+    }
+    @Test void concurrentDifferentIdsCannotPublishTheSameFileTwice() throws Exception {
+        var start=new java.util.concurrent.CountDownLatch(1);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var attempts=new ArrayList<java.util.concurrent.Future<Boolean>>();
+            for(String id:List.of("concurrent-a","concurrent-b"))attempts.add(pool.submit(()->{
+                start.await();try{files.upload(1,id,1,"并发资料",id+".txt",text("同一份并发上传资料。"));return true;}
+                catch(IllegalArgumentException e){assertTrue(e.getMessage().contains("无需重复上传"));return false;}
+            }));
+            start.countDown();int successes=0;
+            for(var attempt:attempts)if(attempt.get(15,java.util.concurrent.TimeUnit.SECONDS))successes++;
+            assertEquals(1,successes);assertEquals(1,files.list(1).size());assertEquals(1,model.embeddingCalls);
+        }finally{pool.shutdownNow();}
+    }
     @Test void uploadIsolationDownloadAndAnswer() throws Exception {
         byte[] original=text("点胶机由张师傅负责。");
         assertEquals("READY",files.upload(1,"sop-1",1,"工艺","sop.txt",original).get("status"));
