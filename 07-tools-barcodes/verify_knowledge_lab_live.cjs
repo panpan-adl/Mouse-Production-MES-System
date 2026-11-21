@@ -37,7 +37,7 @@ async function upload(f,version,text){const data=new FormData();for(const [key,v
   const relation=await api('/knowledge/lab/association?entity='+encodeURIComponent('点胶机DG01')+'&'+ids.map(id=>'documentIds='+id).join('&'));responses.association=relation;
   check('MES制造关联含两跳关系和文件证据',relation.code===200&&relation.data.graph.facts.length>0&&relation.data.graph.sources.length>0);
   browser=await chromium.launch({channel:'chrome',headless:true});const page=await browser.newPage({viewport:{width:1440,height:1050}}),errors=[];
-  page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(user=>localStorage.setItem('ptl_auth',JSON.stringify({currentUser:user})),identity);
+  page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(user=>sessionStorage.setItem('ptl_auth',JSON.stringify({currentUser:user})),identity);
   await page.goto('http://127.0.0.1:5173/knowledge');const lab=page.locator('.knowledge-lab');await lab.waitFor();
   await lab.getByLabel('同题对比问题').fill('点胶机DG01由谁负责？');await lab.getByLabel('实验资料范围').selectOption('course-eval-equipment');await lab.getByRole('button',{name:'运行三模式对比',exact:true}).click();await lab.locator('.compare-grid article').nth(2).waitFor({timeout:180000});await page.screenshot({path:out+'/comparison.png',fullPage:true});check('真实界面并排展示三模式',await lab.locator('.compare-grid article').count()===3);
   await lab.getByRole('button',{name:'检索评估',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.eval-cases input')&&!document.querySelector('.eval-cases input').disabled);

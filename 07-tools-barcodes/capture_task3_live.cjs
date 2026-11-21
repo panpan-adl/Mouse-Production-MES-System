@@ -5,7 +5,7 @@ const fs=require('fs'),assert=require('assert');
  const auth=JSON.parse(process.env.MES_CAPTURE_AUTH||'null');if(!auth?.token)throw Error('Capture requires a logged-in session');
  const browser=await chromium.launch({channel:'chrome',headless:true}),page=await browser.newPage({viewport:{width:1440,height:1050}});
  const out='.runtime/task3-final-live',errors=[];fs.mkdirSync(out,{recursive:true});page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(identity=>localStorage.setItem('ptl_auth',JSON.stringify({currentUser:identity})),auth);
+ await page.addInitScript(identity=>sessionStorage.setItem('ptl_auth',JSON.stringify({currentUser:identity})),auth);
  try{
   await page.goto('http://127.0.0.1:5173/knowledge');await page.locator('.graph-node').first().waitFor();
   await page.locator('.graph-edge').first().click();await page.locator('.relation-evidence').waitFor();await page.screenshot({path:out+'/graph.png',fullPage:true});

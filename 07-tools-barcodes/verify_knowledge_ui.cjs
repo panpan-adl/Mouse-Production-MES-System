@@ -12,7 +12,7 @@ const output = '.runtime/knowledge-ui';
   let enabled = false, current = null, deletionPending = false, deleted = null;
   const fact = { source: '点胶工序', relation: '使用', target: '点胶机', quote: '点胶工序使用点胶机。', chunkId: 'fixture-build:0' };
   const otherFact = { source: '装配工序', relation: '使用', target: '工作站', quote: '装配工序使用工作站。', chunkId: 'fixture-build:0' };
-  await page.addInitScript(() => localStorage.setItem('ptl_auth', JSON.stringify({ currentUser: { id: 7, roleId: 9, permissionRoleId: 9, realName: '课程界面测试', token: 'ui-fixture-only' } })));
+  await page.addInitScript(() => sessionStorage.setItem('ptl_auth', JSON.stringify({ currentUser: { id: 7, roleId: 9, permissionRoleId: 9, realName: '课程界面测试', token: 'ui-fixture-only' } })));
   await page.route(base + '/api/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname;
     let data = [];

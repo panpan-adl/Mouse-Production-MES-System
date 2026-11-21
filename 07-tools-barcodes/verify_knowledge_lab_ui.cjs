@@ -7,7 +7,7 @@ const base=process.env.KNOWLEDGE_UI_URL||'http://127.0.0.1:5173',out='.runtime/k
  const docs=['process','equipment','inspection'].map(key=>({documentId:'course-eval-'+key,title:'评估样例：'+key,version:1,chunkCount:1}));let messages=0,dialogue=0;
  const fact={source:'点胶机DG01',relation:'负责人',target:'张师傅',quote:'点胶机DG01由张师傅负责。',chunkId:'build:0'};
  const answer=(mode='GRAPHRAG')=>({answer:'点胶和组装工序。[S1]',sources:[{id:'S1',documentId:docs[0].documentId,title:docs[0].title,version:1,chunkId:'build:0',text:'A100鼠标经过点胶工序和组装工序。'}],facts:[fact],mode,model:'fixture',retrieval:'fixture'});
- await page.addInitScript(()=>localStorage.setItem('ptl_auth',JSON.stringify({currentUser:{id:7,roleId:9,permissionRoleId:9,realName:'实验测试',token:'fixture-only'}})));
+ await page.addInitScript(()=>sessionStorage.setItem('ptl_auth',JSON.stringify({currentUser:{id:7,roleId:9,permissionRoleId:9,realName:'实验测试',token:'fixture-only'}})));
  await page.route(base+'/api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname;let data=[],status=200,msg='success';
   if(path==='/api/mes/access-role')data=9;

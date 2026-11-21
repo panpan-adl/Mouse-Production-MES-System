@@ -6,7 +6,7 @@ const base=process.env.KNOWLEDGE_UI_URL||'http://127.0.0.1:5176',out='.runtime/j
  fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({channel:'chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:1050}}),errors=[],checks=[],modes=[],sourceIds=[];
  page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>localStorage.setItem('ptl_auth',JSON.stringify({currentUser:{id:1,roleId:9,permissionRoleId:9,realName:'联合界面测试',token:'joint-ui-fixture'}})));
+ await page.addInitScript(()=>sessionStorage.setItem('ptl_auth',JSON.stringify({currentUser:{id:1,roleId:9,permissionRoleId:9,realName:'联合界面测试',token:'joint-ui-fixture'}})));
  let doc,graphDoc,deleteEvent,original=Buffer.from('点胶机由甲负责。'),failReplacement=true;
  const fact=()=>({source:'点胶机',relation:'负责人',target:graphDoc?.version===2?'乙':'甲',quote:graphDoc?.text||'',chunkId:'shared-v'+(graphDoc?.version||1)+':0'});
  await page.route(base+'/api/**',async route=>{
