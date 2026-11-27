@@ -24,6 +24,8 @@ public class FaceLoginService {
     private final String model;
     private final double threshold;
     private final double margin;
+    @Value("${mes.face.enrollment-duplicate-threshold:0.75}")
+    private double duplicateThreshold;
 
     public FaceLoginService(FaceChallengeService challenges, JdbcTemplate db, UserMapper users,
                             @Value("${mes.face.endpoint}") URI endpoint,
@@ -46,11 +48,24 @@ public class FaceLoginService {
         return challenges.issue(employeeId);
     }
 
-    public void enroll(long employeeId, String password, UUID challenge, List<String> frames)
+    public synchronized void enroll(long employeeId, String password, UUID challenge, List<String> frames)
             throws GeneralSecurityException {
         challenges.consume(challenge, employeeId);
         requirePassword(employeeId, password);
-        byte[] embedding = FaceMatcher.encode(inference.embedding(challenge, frames));
+        if (!(duplicateThreshold > 0 && duplicateThreshold <= 1)) {
+            throw new IllegalArgumentException("人脸录入检查配置异常，请联系管理员");
+        }
+        float[] probe = inference.enrollmentEmbedding(challenge, frames);
+        var duplicate = new FaceMatcher(probe);
+        for (var candidate : templates.enrollmentCandidates(model)) {
+            if (candidate.userId() != employeeId) {
+                duplicate.consider(candidate.userId(), templates.embedding(model, candidate));
+            }
+        }
+        if (duplicate.hasMatchAtLeast(duplicateThreshold)) {
+            throw new IllegalArgumentException("该人脸可能已绑定其他账号，请联系管理员核实；本次未保存");
+        }
+        byte[] embedding = FaceMatcher.encode(probe);
         requirePassword(employeeId, password);
         templates.save(employeeId, model, embedding);
     }
@@ -59,18 +74,31 @@ public class FaceLoginService {
         return templates.enrolledAt(employeeId, model);
     }
 
+    public boolean requiresUpgrade(long employeeId) {
+        return templates.requiresUpgrade(employeeId, model);
+    }
+
     public void remove(long employeeId, String password) {
         requirePassword(employeeId, password);
+        if (templates.enrolledAt(employeeId, model) == null && !templates.requiresUpgrade(employeeId, model)) {
+            throw new IllegalArgumentException("当前账号未绑定人脸，无需解绑");
+        }
         templates.remove(employeeId);
     }
 
     public OptionalLong identify(UUID challenge, List<String> frames) throws GeneralSecurityException {
         challenges.consume(challenge, null);
-        var matcher = new FaceMatcher(inference.embedding(challenge, frames));
-        for (var candidate : templates.candidates(model)) {
-            matcher.consider(candidate.userId(), templates.embedding(model, candidate));
+        org.slf4j.MDC.put("faceChallenge", challenge.toString());
+        try {
+            var probe = inference.embedding(challenge, frames);
+            var matcher = new FaceMatcher(probe);
+            for (var candidate : templates.candidates(model)) {
+                matcher.consider(candidate.userId(), templates.embedding(model, candidate));
+            }
+            return matcher.result(threshold, margin);
+        } finally {
+            org.slf4j.MDC.remove("faceChallenge");
         }
-        return matcher.result(threshold, margin);
     }
 
     private void requirePassword(long employeeId, String password) {

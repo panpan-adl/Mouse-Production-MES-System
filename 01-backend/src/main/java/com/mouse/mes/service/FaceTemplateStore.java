@@ -34,23 +34,39 @@ final class FaceTemplateStore {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    boolean requiresUpgrade(long userId, String model) {
+        Integer count = db.queryForObject(
+                "SELECT COUNT(*) FROM mm_face_template WHERE user_id=? AND model_version<>?",
+                Integer.class, userId, model);
+        return count != null && count > 0;
+    }
+
     void remove(long userId) {
         db.update("DELETE FROM mm_face_template WHERE user_id=?", userId);
     }
 
+    List<Candidate> enrollmentCandidates(String model) {
+        // Retain duplicate protection for disabled accounts too; never mix model versions.
+        return db.query("""
+                SELECT user_id,model_version,nonce,encrypted_embedding FROM mm_face_template
+                WHERE model_version=? AND key_id=?
+                """, (rs, row) -> new Candidate(rs.getLong("user_id"), rs.getString("model_version"),
+                new FaceTemplateCipher.Encrypted(rs.getBytes("nonce"), rs.getBytes("encrypted_embedding"))), model, keyId);
+    }
+
     List<Candidate> candidates(String model) {
         return db.query("""
-                SELECT f.user_id,f.nonce,f.encrypted_embedding
+                SELECT f.user_id,f.model_version,f.nonce,f.encrypted_embedding
                 FROM mm_face_template f JOIN t_user u ON u.id=f.user_id
                 WHERE f.model_version=? AND f.key_id=? AND u.status=1 AND u.deleted=0
-                """, (rs, row) -> new Candidate(rs.getLong("user_id"),
+                """, (rs, row) -> new Candidate(rs.getLong("user_id"), rs.getString("model_version"),
                 new FaceTemplateCipher.Encrypted(rs.getBytes("nonce"), rs.getBytes("encrypted_embedding"))),
                 model, keyId);
     }
 
     byte[] embedding(String model, Candidate candidate) throws GeneralSecurityException {
-        return cipher.decrypt(candidate.userId(), model, candidate.template());
+        return cipher.decrypt(candidate.userId(), candidate.model(), candidate.template());
     }
 
-    record Candidate(long userId, FaceTemplateCipher.Encrypted template) {}
+    record Candidate(long userId, String model, FaceTemplateCipher.Encrypted template) {}
 }

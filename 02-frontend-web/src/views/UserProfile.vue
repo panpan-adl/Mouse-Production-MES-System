@@ -37,8 +37,20 @@ const facePassword = ref('')
 const faceStatus = ref('')
 const faceError = ref(false)
 const faceSaved = ref(false)
-const faceBinding = ref<{ enrolledAt: string | null }>()
+const faceBinding = ref<{ enrolledAt: string | null; requiresUpgrade?: boolean; enrollmentChecks?: boolean }>()
 const faceUnavailable = ref(false)
+const faceRemoveDialog = ref<HTMLDialogElement>()
+const canRemoveFace = computed(() => !!faceBinding.value && !!(faceBinding.value.enrolledAt || faceBinding.value.requiresUpgrade))
+function requestFaceRemoval() {
+  if (busy.value || !canRemoveFace.value) return
+  faceError.value = false
+  faceStatus.value = ''
+  faceRemoveDialog.value?.showModal()
+}
+async function confirmFaceRemoval() {
+  await manageFace(true)
+  if (!faceError.value) faceRemoveDialog.value?.close()
+}
 async function loadFaceBinding() {
   try {
     faceBinding.value = await request.get('/account/face')
@@ -52,6 +64,7 @@ if (faceEnabled) void loadFaceBinding()
 let faceCaptureId = 0
 const faceVideo = ref<HTMLVideoElement>()
 const facePreview = ref(false)
+const faceAcquiring = ref(false)
 const faceDialog = ref<HTMLDialogElement>()
 const faceDialogOpen = ref(false)
 let faceStream: MediaStream | undefined
@@ -62,6 +75,7 @@ function stopFaceCamera() {
   faceStream?.getTracks().forEach(track => track.stop())
   faceStream = undefined
   facePreview.value = false
+  faceAcquiring.value = false
   faceDialog.value?.close()
   faceDialogOpen.value = false
 }
@@ -83,7 +97,8 @@ function faceOperationError(cause: unknown) {
     if (cause.transportCode === 'ECONNABORTED' || cause.transportCode === 'ETIMEDOUT') {
       return '人脸服务响应超时，请稍后重试。'
     }
-    return '暂时无法连接人脸服务，请稍后重试。'
+    if (cause.status === undefined || cause.status >= 500) return '暂时无法连接人脸服务，请稍后重试。'
+    return cause.message
   }
   if (cause instanceof DOMException) {
     if (cause.name === 'NotAllowedError') return '请在浏览器中允许访问摄像头后重试。'
@@ -101,7 +116,7 @@ async function manageFace(remove: boolean) {
     faceStatus.value = '请输入当前密码后再操作'
     return
   }
-  if (remove && !window.confirm('确定解绑当前账号的人脸模板？')) return
+  if (remove && !canRemoveFace.value) return
   clearMessages()
   busy.value = true
   const captureId = ++faceCaptureId
@@ -110,7 +125,12 @@ async function manageFace(remove: boolean) {
     faceStatus.value = remove ? '正在解绑…' : '正在检查人脸录入服务…'
     if (remove) {
       await request.post('/account/face/remove', { password: facePassword.value })
+      faceBinding.value = { enrolledAt: null, requiresUpgrade: false, enrollmentChecks: true }
     } else {
+      await loadFaceBinding()
+      if (!faceBinding.value?.enrollmentChecks) {
+        throw new Error('人脸录入检查暂未就绪，请联系管理员更新服务后重试。')
+      }
       if (!faceDialogOpen.value) {
         faceDialog.value?.showModal()
         faceDialogOpen.value = true
@@ -135,9 +155,11 @@ async function manageFace(remove: boolean) {
         faceVideo.value!.srcObject = stream
         await faceVideo.value!.play()
       }
-      faceStatus.value = '请正对摄像头，保持三秒，正在采集…'
+      faceStatus.value = '请正对镜头、放松面部，自然闭嘴，保持稳定，正在采集…'
+      faceAcquiring.value = true
       const frames = await captureFaceFrames(faceVideo.value!, () => captureId !== faceCaptureId)
       if (captureId !== faceCaptureId) return
+      faceAcquiring.value = false
       faceStatus.value = '采集完成，正在验证并保存，请等待…'
       await request.put('/account/face', { password: facePassword.value, challenge, frames })
     }
@@ -157,6 +179,7 @@ async function manageFace(remove: boolean) {
     }
     faceStatus.value = (remove ? '解绑未完成：' : '录入未完成：') + faceOperationError(cause)
   } finally {
+    faceAcquiring.value = false
     busy.value = false
   }
 }
@@ -178,6 +201,7 @@ async function manageFace(remove: boolean) {
  <form v-if="faceEnabled" class="inline-form profile-form" @submit.prevent="manageFace(false)">
    <h2>人脸验证登录</h2>
    <p v-if="faceBinding?.enrolledAt">已开通人脸验证登录 · 最近录入：{{ faceBinding.enrolledAt }}</p>
+   <p v-else-if="faceBinding?.requiresUpgrade">已保存旧版人脸，请验证当前密码后重新录入以升级。</p>
    <p v-else-if="faceBinding">未开通人脸验证登录</p>
    <p v-else-if="faceUnavailable">当前系统的人脸服务未启用</p>
    <p v-else>暂未获取人脸开通状态</p>
@@ -188,14 +212,26 @@ async function manageFace(remove: boolean) {
      <p>已开通人脸验证登录</p>
    </FaceSuccessNotice>
    <div class="form-actions">
-     <button type="button" :disabled="busy || faceDialogOpen" @click="manageFace(true)">解绑</button>
+     <button type="button" :disabled="busy || faceDialogOpen || !canRemoveFace" @click="requestFaceRemoval">解绑</button>
      <button class="primary" :disabled="busy">录入或更新</button>
    </div>
    <Teleport to="body">
+     <dialog ref="faceRemoveDialog" class="face-enrollment-dialog face-remove-dialog" aria-labelledby="face-remove-title">
+       <h2 id="face-remove-title">解绑人脸登录</h2>
+       <p>解绑后将无法使用人脸登录，仍可通过账号密码登录。确定继续吗？</p>
+       <label class="face-remove-password">当前密码
+         <input v-model="facePassword" type="password" autocomplete="current-password" :disabled="busy" placeholder="请输入当前账号密码" />
+       </label>
+       <p v-if="faceStatus" :role="faceError ? 'alert' : 'status'" :class="{ 'face-enrollment-error': faceError }">{{ faceStatus }}</p>
+       <div class="face-enrollment-actions">
+         <button type="button" autofocus :disabled="busy" @click="faceRemoveDialog?.close()">暂不解绑</button>
+         <button type="button" :disabled="busy || !canRemoveFace" @click="confirmFaceRemoval">{{ busy ? '正在解绑…' : '确认解绑' }}</button>
+       </div>
+     </dialog>
      <dialog ref="faceDialog" class="face-enrollment-dialog" aria-labelledby="face-enrollment-title"
        @cancel.prevent="closeFaceEnrollment">
        <h2 id="face-enrollment-title">录入人脸</h2>
-       <FaceCameraGuide v-if="facePreview">
+       <FaceCameraGuide v-if="facePreview" :active="faceAcquiring" :caption="faceError ? '本次采集已结束，请调整后点击重新采集' : faceAcquiring ? '请正对镜头，保持自然表情' : '采集已结束，正在检查，请稍候'">
          <video ref="faceVideo" autoplay muted playsinline aria-label="摄像头预览" />
        </FaceCameraGuide>
        <p v-if="faceStatus" :role="faceError ? 'alert' : 'status'"
@@ -235,6 +271,10 @@ async function manageFace(remove: boolean) {
   color: #3e382f;
   box-shadow: 0 16px 48px #332d2533;
 }
+.face-remove-dialog { max-width: 460px; }
+.face-remove-password { display: grid; gap: 8px; margin-top: 16px; }
+.face-remove-password input { padding: 10px 12px; border: 1px solid #d8d0c2; border-radius: 8px; width: 100%; }
+.profile-page button:disabled { cursor: not-allowed; }
 .face-enrollment-dialog::backdrop { background: #201b1666; }
 .face-enrollment-dialog h2 { font-size: 20px; font-weight: 650; margin: 0 0 12px; }
 .face-enrollment-dialog p { font-size: 14px; margin: 8px 0; }

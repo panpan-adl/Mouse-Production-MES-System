@@ -37,3 +37,17 @@ py -3.13 -m venv 09-face-inference/.venv
 ## Windows 配置入口
 
 在项目根目录双击“配置人脸环境.cmd”。需先安装 Python 3.13 64 位及 Python Launcher。脚本创建本仓库内的 .venv、安装并检查依赖、生成缺失的本机密钥，已有密钥会保留。网络下载失败后可重新执行。新数据库仍需先执行 04-database/face_login.sql。配置完成后重新启动 IDEA 后端和 VS Code 前端。阈值 0.80/0.10 为联调初始值，真人识别可靠性尚待校准。
+
+## Enrollment quality and duplicate binding
+
+Enrollment uses MediaPipe Face Landmarker 0.10.32 (Google float16 model v1), only as a registration quality gate. Login SFace extraction and template version are unchanged. Setup-Windows.ps1 downloads the versioned model and checks SHA-256. No additional PAD module is introduced.
+
+Registration checks head yaw/pitch within 20 degrees, roll within 15 degrees, jawOpen <= 0.35 and rejects strong bilateral eye squint (>0.80). These are provisional guidance parameters, not calibrated biometric guarantees; test normal faces, exaggerated mouths, and head turns on the actual camera. Blendshape scores are coefficients, not probabilities. A rejected capture is not saved. Ordinary blinking and mild smiles are not explicitly blocked. Missing quality dependencies/model block registration, not password login or ordinary face login.
+
+Before saving, Java compares the new vector against other accounts' templates of the same model and key (including disabled accounts). mes.face.enrollment-duplicate-threshold defaults to 0.75, independently of login threshold. This is a conservative suspected-duplicate review gate, not proof of identity. Own-account templates are excluded so updates remain possible. No identities or scores are exposed to the client. No old-version vectors are mixed; old templates cannot be checked until re-enrollment. Existing duplicate bindings are retained for administrator review. Enrollment operations are serialized in one Java instance; multi-instance deployment requires a shared enrollment lock before using this policy concurrently.
+
+After this update restart the IDEA Java backend and the Python inference service, then refresh the existing frontend. Setup installation preserves local login thresholds. No database migration is required. Test: unbound account cannot open removal dialog; bound account uses in-app confirmation; natural registration succeeds; exaggerated mouth/head turn receives guidance; enrolling another account with the same face is paused and leaves both templates unchanged.
+
+解绑弹窗内填写当前密码，错误提示保留在弹窗内；仅解绑成功才关闭。扫描线仅在采集阶段显示；预览保留并不代表正在采集，失败后需点击重新采集。录入状态接口包含 enrollmentChecks，推理响应包含 enrollmentChecked；缺失则不保存，防止旧服务绕过录入检查。Java与Python更新后均需重启。
+
+共享登录策略：application.yml默认相似度门槛0.75、第一第二名分差0.10，随代码提交。Windows配置脚本不再生成这些参数的本机覆盖。环境变量MES_FACE_THRESHOLD、MES_FACE_MARGIN或已有本地mes.face.threshold、mes.face.margin仍可覆盖默认值；旧安装若保留0.80，需要显式调整或删除覆盖项才能采用共享默认值。密钥、数据库密码与模板数据不提交。圆形扫描区域、弹窗、扫描状态反馈均为前端源码，随版本发布。以上参数为当前项目策略，不代表已经完成跨人群阈值校准。

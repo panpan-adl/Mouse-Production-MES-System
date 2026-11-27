@@ -16,6 +16,11 @@ final class FaceMatcher {
     }
 
     void consider(long userId, byte[] embedding) {
+        consider(userId, embedding, probe);
+    }
+
+    void consider(long userId, byte[] embedding, float[] currentProbe) {
+        currentProbe = normalized(currentProbe);
         if (embedding.length != probe.length * Float.BYTES) {
             throw new IllegalArgumentException("Incompatible face template dimensions");
         }
@@ -25,7 +30,7 @@ final class FaceMatcher {
         candidateCount++;
         double score = 0;
         for (int i = 0; i < probe.length; i++) {
-            score += (double) probe[i] * candidate[i];
+            score += (double) currentProbe[i] * candidate[i];
         }
         if (score > best) {
             second = best;
@@ -36,12 +41,16 @@ final class FaceMatcher {
         }
     }
 
+    boolean hasMatchAtLeast(double threshold) {
+        return best >= threshold;
+    }
+
     OptionalLong result(double threshold, double margin) {
         if (!(threshold > 0 && threshold <= 1 && margin > 0 && margin <= 2)) {
             throw new IllegalArgumentException("Invalid face matching thresholds");
         }
-        LOG.info("Face matching candidates={}, best={}, runnerUp={}, threshold={}, margin={}",
-                candidateCount, best, second, threshold, margin);
+        LOG.info("Face matching challenge={}, candidates={}, best={}, runnerUp={}, threshold={}, margin={}",
+                org.slf4j.MDC.get("faceChallenge"), candidateCount, best, second, threshold, margin);
         return best >= threshold && best - second >= margin
                 ? OptionalLong.of(bestUser) : OptionalLong.empty();
     }

@@ -55,6 +55,7 @@ const cameraOpen = ref(false)
 const faceVerified = ref(false)
 const faceDialog = ref<HTMLDialogElement>()
 const faceStatus = ref('')
+const faceAcquiring = ref(false)
 const faceFailure = ref('')
 let stream: MediaStream | undefined
 let faceAttempt: AbortController | undefined
@@ -103,8 +104,10 @@ async function faceLogin() {
     await video.play()
     if (attempt.signal.aborted) return
     faceStatus.value = '请保持正对镜头，正在采集…'
+    faceAcquiring.value = true
     const frames = await captureFaceFrames(video, () => attempt.signal.aborted)
     if (attempt.signal.aborted) return
+    faceAcquiring.value = false
     faceStatus.value = '正在验证人脸…'
     await auth.loginWithFace(challenge, frames, attempt.signal)
     if (attempt.signal.aborted) return
@@ -116,6 +119,7 @@ async function faceLogin() {
     if (faceDialog.value?.open) faceFailure.value = message
     else error.value = message
   } finally {
+    faceAcquiring.value = false
     closeCamera()
     faceAttempt = undefined
     loading.value = false
@@ -210,7 +214,7 @@ async function login(){
           <dialog ref="faceDialog" class="face-login-dialog" aria-labelledby="face-login-title"
             @cancel.prevent="closeFaceDialog">
             <h2 id="face-login-title">人脸登录</h2>
-            <FaceCameraGuide v-if="cameraOpen">
+            <FaceCameraGuide v-if="cameraOpen" :active="faceAcquiring" :caption="faceAcquiring ? '请正对镜头，正在采集' : '采集已结束，正在验证'">
               <video ref="camera" autoplay muted playsinline aria-label="摄像头预览" />
             </FaceCameraGuide>
             <p v-if="faceFailure" class="face-login-error" role="alert">{{ faceFailure }}</p>

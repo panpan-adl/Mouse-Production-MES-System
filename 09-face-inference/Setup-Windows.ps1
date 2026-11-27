@@ -1,4 +1,4 @@
-﻿param([switch]$CheckOnly)
+param([switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
@@ -18,6 +18,8 @@ if ($LASTEXITCODE) { throw 'Dependency installation failed. Retry setup after ch
 if ($LASTEXITCODE) { throw 'Dependency check failed.' }
 & $python -c 'import cv2, waitress; from deepface import DeepFace; print("Face dependencies ready")'
 if ($LASTEXITCODE) { throw 'Face dependency import failed.' }
+& $python (Join-Path $PSScriptRoot 'prepare_enrollment_model.py')
+if ($LASTEXITCODE) { throw 'Enrollment landmark model setup failed.' }
 $config = Join-Path $root '01-backend\config\application.properties'
 New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null
 $text = if (Test-Path $config) { [IO.File]::ReadAllText($config) } else { '' }
@@ -32,8 +34,6 @@ $settings = [ordered]@{
     'mes.face.endpoint' = 'http://127.0.0.1:8091'
     'mes.face.secret' = ''
     'mes.face.key' = ''
-    'mes.face.threshold' = '0.80'
-    'mes.face.margin' = '0.10'
 }
 foreach ($name in $settings.Keys) {
     $pattern = '(?m)^' + [regex]::Escape($name) + '\s*=([^\r\n]*)'

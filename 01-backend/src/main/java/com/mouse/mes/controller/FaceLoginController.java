@@ -65,10 +65,10 @@ public class FaceLoginController {
 
     @GetMapping("/api/account/face")
     public JsonResult<BindingStatus> status(HttpServletRequest request) {
-        return JsonResult.success(new BindingStatus(faces.enrolledAt(employee(request))));
+        return JsonResult.success(new BindingStatus(faces.enrolledAt(employee(request)), faces.requiresUpgrade(employee(request)), true));
     }
 
-    public record BindingStatus(String enrolledAt) {}
+    public record BindingStatus(String enrolledAt, boolean requiresUpgrade, boolean enrollmentChecks) {}
 
     @PutMapping("/api/account/face")
     public JsonResult<?> enroll(@RequestBody Capture input, HttpServletRequest request) {

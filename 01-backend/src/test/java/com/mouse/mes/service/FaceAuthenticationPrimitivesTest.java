@@ -23,6 +23,15 @@ class FaceAuthenticationPrimitivesTest {
     }
 
     @Test
+    void enrollmentDuplicateCheckDoesNotRequireWinnerMargin() {
+        var matcher = new FaceMatcher(new float[]{1, 0});
+        assertFalse(matcher.hasMatchAtLeast(0.75));
+        matcher.consider(10, FaceMatcher.encode(new float[]{1, 0}));
+        matcher.consider(11, FaceMatcher.encode(new float[]{1, 0.01f}));
+        assertTrue(matcher.result(0.75, 0.10).isEmpty());
+        assertTrue(matcher.hasMatchAtLeast(0.75));
+    }
+    @Test
     void templateIsBoundToAccountAndModel() throws Exception {
         var cipher = new FaceTemplateCipher(new byte[32]);
         var template = FaceMatcher.encode(new float[]{1, 0});

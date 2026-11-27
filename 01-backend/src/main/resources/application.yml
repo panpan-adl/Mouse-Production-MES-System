@@ -15,12 +15,12 @@ mes:
   face:
     enabled: ${MES_FACE_ENABLED:false}
     endpoint: ${MES_FACE_ENDPOINT:http://127.0.0.1:8091}
-    model: ${MES_FACE_MODEL:deepface-sface-opencv-v1}
+    model: ${MES_FACE_MODEL:yunet-sface-fivepoint-v2}
     secret: ${MES_FACE_SECRET:}
     key: ${MES_FACE_KEY:}
     key-id: ${MES_FACE_KEY_ID:local-v1}
-    threshold: ${MES_FACE_THRESHOLD:}
-    margin: ${MES_FACE_MARGIN:}
+    threshold: ${MES_FACE_THRESHOLD:0.75}
+    margin: ${MES_FACE_MARGIN:0.10}
 
 spring:
   servlet:
