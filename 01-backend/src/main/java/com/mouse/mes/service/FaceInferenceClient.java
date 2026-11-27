@@ -59,6 +59,21 @@ final class FaceInferenceClient {
         return result.embedding();
     }
 
+    float[] photoEmbedding(String photo) {
+        if (photo == null || photo.isBlank() || photo.length() > 350_000) {
+            throw new IllegalArgumentException("照片数据不完整或过大");
+        }
+        var result = client.post().uri("/enroll-photo").contentType(MediaType.APPLICATION_JSON)
+                .body(java.util.Map.of("photo", photo, "modelVersion", modelVersion, "challenge", UUID.randomUUID()))
+                .retrieve().body(PhotoResult.class);
+        if (result == null || !result.accepted() || !result.enrollmentChecked()
+                || !modelVersion.equals(result.modelVersion()) || result.embedding() == null || result.embedding().length != 128) {
+            throw new IllegalArgumentException(result != null && result.reason() != null ? result.reason() : "照片录入检查未完成，本次未保存");
+        }
+        return result.embedding();
+    }
+    private record PhotoResult(boolean accepted, boolean enrollmentChecked, String modelVersion, float[] embedding, String reason) {}
+
     private record InferenceInput(UUID challenge, List<String> frames, String modelVersion, boolean enrollment) {}
     private record InferenceResult(boolean live, String modelVersion, float[] embedding, String reason, boolean enrollmentChecked) {}
 }

@@ -294,3 +294,7 @@ button:disabled{cursor:not-allowed}
 
 /* Validation errors remain visible inside the active business form. */
 [data-business-form] [aria-invalid="true"] { border-color: #dc2626 !important; outline-color: #dc2626; }
+
+/* Keep one reveal control where the application supplies its own toggle. */
+input[data-custom-password-toggle]::-ms-reveal,
+input[data-custom-password-toggle]::-ms-clear { display: none; }

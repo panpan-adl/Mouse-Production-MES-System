@@ -17,13 +17,17 @@ final class FaceTemplateStore {
     }
 
     void save(long userId, String model, byte[] embedding) throws GeneralSecurityException {
+        save(userId, model, embedding, "CAMERA");
+    }
+
+    void save(long userId, String model, byte[] embedding, String source) throws GeneralSecurityException {
         var encrypted = cipher.encrypt(userId, model, embedding);
         db.update("""
-                INSERT INTO mm_face_template(user_id,model_version,key_id,nonce,encrypted_embedding)
-                VALUES(?,?,?,?,?)
+                INSERT INTO mm_face_template(user_id,model_version,key_id,nonce,encrypted_embedding,enrollment_source)
+                VALUES(?,?,?,?,?,?)
                 ON DUPLICATE KEY UPDATE model_version=VALUES(model_version),key_id=VALUES(key_id),
-                    nonce=VALUES(nonce),encrypted_embedding=VALUES(encrypted_embedding),enrolled_at=NOW()
-                """, userId, model, keyId, encrypted.nonce(), encrypted.ciphertext());
+                    nonce=VALUES(nonce),encrypted_embedding=VALUES(encrypted_embedding),enrolled_at=NOW(),enrollment_source=VALUES(enrollment_source)
+                """, userId, model, keyId, encrypted.nonce(), encrypted.ciphertext(), source);
     }
 
     String enrolledAt(long userId, String model) {
@@ -31,6 +35,12 @@ final class FaceTemplateStore {
                 SELECT DATE_FORMAT(enrolled_at, '%Y-%m-%d %H:%i:%s')
                 FROM mm_face_template WHERE user_id=? AND model_version=? AND key_id=?
                 """, String.class, userId, model, keyId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    String enrolledSource(long userId, String model) {
+        var rows = db.queryForList("SELECT enrollment_source FROM mm_face_template WHERE user_id=? AND model_version=? AND key_id=?",
+                String.class, userId, model, keyId);
         return rows.isEmpty() ? null : rows.get(0);
     }
 

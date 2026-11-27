@@ -151,6 +151,8 @@ def infer():
                 quality_reason = str(error)
                 continue
         if len(vectors) < max(3, len(frames) - 2):
+            if quality_reason and len(vectors) + liveness_failures < max(3, len(frames) - 2):
+                raise CaptureRejected(quality_reason)
             if liveness_failures:
                 raise CaptureRejected("活体检测未通过，请本人正对镜头重新采集。")
             raise CaptureRejected(quality_reason or "请正对镜头重新采集。")
@@ -217,7 +219,7 @@ def select_face(detected, width, height):
     return primary
 
 
-def extract(frame, version=MODEL_VERSION, enrollment=False):
+def extract(frame, version=MODEL_VERSION, enrollment=False, photo=False):
     image = cv2.imdecode(np.frombuffer(base64.b64decode(frame, validate=True), dtype=np.uint8),
                          cv2.IMREAD_COLOR)
     if image is None or image.shape[:2] != (480, 640):
@@ -235,18 +237,27 @@ def extract(frame, version=MODEL_VERSION, enrollment=False):
     for candidate in rows:
         cx = (float(candidate[0]) + float(candidate[2]) / 2) / image.shape[1]
         cy = (float(candidate[1]) + float(candidate[3]) / 2) / image.shape[0]
-        if ((cx - 0.5) / 0.24) ** 2 + ((cy - 0.5) / 0.40) ** 2 <= 1:
+        if ((cx - 0.5) / 0.30) ** 2 + ((cy - 0.5) / 0.40) ** 2 <= 1:
             visible.append(candidate)
     logging.getLogger("waitress").info(
         "YuNet detections: total=%d, visible=%d, boxes=%s",
         len(rows), len(visible),
         [[round(float(v), 2) for v in r[:4]] + [round(float(r[-1]), 3)] for r in rows]
     )
+    if photo:
+        visible = list(rows)
     if not visible:
         raise FaceNotDetected("请将面部移到扫描区域中央。")
+    if photo:
+        visible = list(rows)
     if len(visible) != 1:
         raise CaptureRejected("扫描区域内检测到多张人脸，请仅保留本人并重新采集。")
     row = visible[0]
+    from face_geometry import check_face_geometry
+    geometry_reason = check_face_geometry(row, image.shape[1], image.shape[0])
+    if geometry_reason and not photo:
+        diagnostic('geometry_rejected', reason=geometry_reason)
+        raise FaceNotDetected(geometry_reason)
     x, y, w, h = map(int, row[:4])
     x, y = max(0, x), max(0, y)
     crop = gray[y:min(y+h,480), x:min(x+w,640)]
@@ -280,10 +291,10 @@ def extract(frame, version=MODEL_VERSION, enrollment=False):
     face = {"facial_area": {"x": x, "y": y, "w": w, "h": h}}
     box = face["facial_area"]
     antispoof_model = modeling.build_model(task="spoofing", model_name="Fasnet")
-    is_real, live_score = antispoof_model.analyze(
+    is_real, live_score = (True, 0.0) if photo else antispoof_model.analyze(
         img=image, facial_area=(box["x"], box["y"], box["w"], box["h"])
     )
-    diagnostic("liveness_metrics", predictedReal=bool(is_real), predictedClassScore=float(live_score))
+    diagnostic("photo_quality_passed" if photo else "liveness_metrics", predictedReal=bool(is_real), predictedClassScore=float(live_score))
     if is_real is not True:
         logging.getLogger("waitress").warning(
             "Face liveness rejected: score=%.4f, face_width=%d, face_height=%d",
@@ -296,6 +307,30 @@ def extract(frame, version=MODEL_VERSION, enrollment=False):
     if vector.shape != (128,) or norm == 0 or not np.isfinite(norm):
         raise ValueError("Invalid embedding")
     return vector / norm
+
+
+@app.post("/enroll-photo")
+def enroll_photo():
+    if not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {SECRET}"):
+        abort(401)
+    data = request.get_json()
+    if not isinstance(data, dict) or not isinstance(data.get("photo"), str) or not 0 < len(data["photo"]) <= 350_000:
+        abort(400)
+    if data.get("modelVersion") != MODEL_VERSION:
+        abort(400)
+    g.face_challenge = str(data.get("challenge", "photo"))
+    if not inference_lock.acquire(timeout=1):
+        abort(503)
+    try:
+        vector = extract(data["photo"], enrollment=True, photo=True)
+        return {"accepted": True, "enrollmentChecked": True, "modelVersion": MODEL_VERSION, "embedding": vector.tolist()}
+    except CaptureRejected as error:
+        diagnostic("photo_rejected", reason=str(error))
+        return {"accepted": False, "reason": str(error)}
+    except (ValueError, binascii.Error, cv2.error):
+        return {"accepted": False, "reason": "照片无法处理，请选择清晰的正面单人照片。"}
+    finally:
+        inference_lock.release()
 
 
 if __name__ == "__main__":

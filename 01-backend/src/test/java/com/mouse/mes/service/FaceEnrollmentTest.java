@@ -36,6 +36,14 @@ class FaceEnrollmentTest {
         when(templates.enrollmentCandidates("v2")).thenReturn(List.of(new FaceTemplateStore.Candidate(1,"v2",null)));
         service.enroll(1,"test-password",challenge,frames);
         verify(templates).save(eq(1L), eq("v2"), any());
+        when(inference.photoEmbedding("photo")).thenReturn(new float[]{1,0});
+        service.enrollPhoto(1,1,"test-password","photo",false);
+        verify(templates).save(eq(1L), eq("v2"), any(), eq("PHOTO"));
+        assertThrows(IllegalArgumentException.class, () -> service.enrollPhoto(1,2,"test-password","photo",false));
+        assertThrows(IllegalArgumentException.class, () -> service.enrollPhoto(1,1,"wrong-password","photo",false));
+        when(templates.enrollmentCandidates("v2")).thenReturn(List.of(other));
+        assertThrows(IllegalArgumentException.class, () -> service.enrollPhoto(1,1,"test-password","photo",false));
+        verify(templates).save(eq(1L), eq("v2"), any(), eq("PHOTO"));
         assertThrows(IllegalArgumentException.class, () -> service.remove(1,"test-password"));
         verify(templates, never()).remove(anyLong());
     }

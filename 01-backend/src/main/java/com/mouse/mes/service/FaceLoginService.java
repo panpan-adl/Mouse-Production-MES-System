@@ -70,6 +70,28 @@ public class FaceLoginService {
         templates.save(employeeId, model, embedding);
     }
 
+    public synchronized void enrollPhoto(long actorId, long employeeId, String password, String photo, boolean administrator)
+            throws GeneralSecurityException {
+        requirePassword(actorId, password);
+        if (!administrator && actorId != employeeId) throw new IllegalArgumentException("只能更新本人面部信息");
+        var target = users.findById(employeeId);
+        if (target == null || !Integer.valueOf(1).equals(target.getStatus()) || Integer.valueOf(1).equals(target.getDeleted())) {
+            throw new IllegalArgumentException("目标账号不存在或已停用");
+        }
+        var probe = inference.photoEmbedding(photo);
+        var duplicate = new FaceMatcher(probe);
+        for (var candidate : templates.enrollmentCandidates(model)) {
+            if (candidate.userId() != employeeId) duplicate.consider(candidate.userId(), templates.embedding(model, candidate));
+        }
+        if (!(duplicateThreshold > 0 && duplicateThreshold <= 1) || duplicate.hasMatchAtLeast(duplicateThreshold)) {
+            throw new IllegalArgumentException("该人脸可能已绑定其他账号，请联系管理员核实；本次未保存");
+        }
+        requirePassword(actorId, password);
+        templates.save(employeeId, model, FaceMatcher.encode(probe), "PHOTO");
+    }
+
+    public String enrolledSource(long employeeId) { return templates.enrolledSource(employeeId, model); }
+
     public String enrolledAt(long employeeId) {
         return templates.enrolledAt(employeeId, model);
     }
@@ -77,6 +99,8 @@ public class FaceLoginService {
     public boolean requiresUpgrade(long employeeId) {
         return templates.requiresUpgrade(employeeId, model);
     }
+
+    public void disable(long employeeId) { templates.remove(employeeId); }
 
     public void remove(long employeeId, String password) {
         requirePassword(employeeId, password);
@@ -100,6 +124,8 @@ public class FaceLoginService {
             org.slf4j.MDC.remove("faceChallenge");
         }
     }
+
+    public void verifyOperationPassword(long employeeId, String password) { requirePassword(employeeId, password); }
 
     private void requirePassword(long employeeId, String password) {
         var user = users.findById(employeeId);

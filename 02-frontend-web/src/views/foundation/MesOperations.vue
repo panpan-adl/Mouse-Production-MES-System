@@ -29,7 +29,8 @@ const ready=ref(false),createdWork=ref<number>()
 const auth=useAuthStore(),role=computed(()=>Number(auth.effectiveRoleId))
 const allTabs=[['work-orders','制造工单与备货',[1,2,3,4,5]],['planning','排产与甘特图',[1,2,3,4,8]],['reports','报工单与审批',[1,2,3,4,5]],['calendar','排班日历',[]],['rotations','自动轮班',[1,2]],['checks','到期点检保养',[1,2,8]],['nonconformities','不合格与返工',[1,2,3,4,5]],['line-stock','工单线边库存',[1,2,3,4,5,6,10]],['documents','仓储单据与退货',[1,2,4,5,6,7,10]],['packages','装箱与追溯',[1,2,5,7]],['alerts','库存预警',[1,2,5,6,10]],['notices','真实通知公告',[]],['barcode','生产要素赋码',[]],['monitor','服务与数据监控',[11]],['sessions','在线用户',[11]],['jobs','后台定时任务',[11]],['cache','缓存监控',[11]]] as const
 const tabs=computed(()=>allTabs.filter(t=>role.value===9||!(t[2] as readonly number[]).length||(t[2] as readonly number[]).includes(role.value)))
-const tab=ref<string>('calendar'),rows=ref<Row[]>([]),detail=ref<Row[]>([]),selected=ref<Row>(),lookup=reactive<Record<string,Row[]>>({})
+const initialRequestedTab=String(props.initialTab||route.meta.mesTab||route.query.tab||'')
+const tab=ref<string>(tabs.value.some(t=>t[0]===initialRequestedTab)?initialRequestedTab:tabs.value[0]?.[0]||'calendar'),rows=ref<Row[]>([]),detail=ref<Row[]>([]),selected=ref<Row>(),lookup=reactive<Record<string,Row[]>>({})
 const error=ref(''),message=ref(''),busy=ref(false),modal=ref(''),form=reactive<Row>({}),docLines=ref<Row[]>([]),barcodeImage=ref(''),images=ref<string[]>([])
 const qrImage=ref(''),qrContent=ref('')
 provide('warehouseInbound', {

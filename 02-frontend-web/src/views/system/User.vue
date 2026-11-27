@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { useFormDrafts } from '@/composables/useFormDrafts'
 import request from '@/utils/request'
+import FacePhotoEnrollment from '@/components/FacePhotoEnrollment.vue'
+import { useAuthStore } from '@/stores/auth'
+const faceAdmin = computed(() => Number(useAuthStore().currentUser?.roleId) === 9)
 import MainLayout from '@/components/MainLayout.vue'
 import { Plus, Search, Edit, Trash2, RotateCcw, X, Check } from 'lucide-vue-next'
 import { ref, computed, onMounted } from 'vue'
@@ -435,6 +438,7 @@ const completeDrafts=useFormDrafts({showAddModal:{open:showAddModal,fields:{newU
                     >
                       <Edit class="w-4 h-4 inline" />
                     </button>
+                    <FacePhotoEnrollment v-if="faceAdmin && user.status === 1" :employee-id="user.id" :employee-name="user.realName || user.userCode" />
                     <button 
                       v-if="user.status === 1"
                       class="text-orange-600 hover:text-orange-700 text-sm font-medium"
