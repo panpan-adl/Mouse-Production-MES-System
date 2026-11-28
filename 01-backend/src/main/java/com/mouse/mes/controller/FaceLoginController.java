@@ -112,6 +112,15 @@ public class FaceLoginController {
     @org.springframework.beans.factory.annotation.Autowired
     private com.mouse.mes.mapper.OperationLogMapper operationLogs;
 
+    @PostMapping("/api/users/face/photo/check")
+    public JsonResult<?> checkNewPhoto(@RequestBody PhotoInput input, HttpServletRequest request) {
+        var actor = (LoginResponse) request.getAttribute("userInfo");
+        if (!Long.valueOf(9).equals(actor.getRoleId())) return JsonResult.error(403, "仅管理员可检测入职照片");
+        try { faces.checkNewEmployeePhoto(input.photo()); return JsonResult.success(); }
+        catch (IllegalArgumentException e) { return JsonResult.error(400, e.getMessage()); }
+        catch (RestClientException | GeneralSecurityException e) { return JsonResult.error(503, "照片检测暂不可用，请稍后重试或移除照片"); }
+    }
+
     @PutMapping("/api/account/face/photo")
     public JsonResult<?> ownPhoto(@RequestBody PhotoInput input, HttpServletRequest request) {
         return savePhoto(employee(request), input, request, false);

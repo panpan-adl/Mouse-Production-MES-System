@@ -55,7 +55,7 @@ async function choose(event: Event) {
 async function save(){
  if(busy.value)return
  error.value=''
- if(!photo.value||!(props.accountPassword ?? password.value)){error.value='请选择照片并输入当前登录账号的密码';return}
+ if(!photo.value||(!props.employeeId && !(props.accountPassword ?? password.value))){error.value='请选择照片并输入当前登录账号的密码';return}
  busy.value=true
  try {
   await request.put(props.employeeId ? `/users/${props.employeeId}/face/photo` : '/account/face/photo',{photo:photo.value,password:props.accountPassword ?? password.value})
@@ -70,14 +70,14 @@ async function save(){
  <Teleport to="body"><dialog ref="dialog" class="photo-dialog" @cancel.prevent="close">
   <h2>{{employeeId ? `为${employeeName || '该账号'}录入人脸` : '上传照片录入人脸'}}</h2>
 
-  <label><span>请上传本人清晰的<strong>面部特写照</strong>，确保<strong>脸部无遮挡</strong>、正对镜头、表情自然，且画面中仅有您一人。</span><input ref="fileInput" type="file" accept="image/jpeg,image/png" :disabled="busy" @change="choose" /></label>
+  <label><span v-if="employeeId">请上传该员工清晰的<strong>面部特写照</strong>，确保<strong>脸部无遮挡</strong>、正对镜头、表情自然，且画面中仅有该员工一人。</span><span v-else>请上传本人清晰的<strong>面部特写照</strong>，确保<strong>脸部无遮挡</strong>、正对镜头、表情自然，且画面中仅有您一人。</span><input ref="fileInput" type="file" accept="image/jpeg,image/png" :disabled="busy" @change="choose" /></label>
   <div v-if="preview" class="photo-result" :class="{complete:photoSuccess}"><img :src="preview" alt="待录入照片预览"/><svg v-if="photoSuccess" viewBox="0 0 64 64" aria-hidden="true"><path d="M16 33l11 11 22-25"/></svg></div>
   <p v-if="photoSuccess" class="photo-complete" role="status">录入成功</p>
-  <label v-if="accountPassword === undefined">{{employeeId ? '管理员当前密码' : '当前账号密码'}}<input v-model="password" type="password" autocomplete="current-password" :disabled="busy" /></label>
+  <label v-if="!employeeId && accountPassword === undefined">{{employeeId ? '管理员当前密码' : '当前账号密码'}}<input v-model="password" type="password" autocomplete="current-password" :disabled="busy" /></label>
   <p v-if="error" class="photo-error" role="alert">{{error}}</p>
   <p v-if="busy && !photoSuccess" role="status">正在检查照片并保存，请稍候…</p>
   <footer v-if="photoSuccess"><button type="button" @click="close">关闭</button></footer>
-  <footer v-else><button type="button" :disabled="busy" @click="close">取消</button><button type="button" :disabled="busy || !photo || !(accountPassword ?? password)" @click="save">{{busy?'正在录入…':'确认录入'}}</button></footer>
+  <footer v-else><button type="button" :disabled="busy" @click="close">取消</button><button type="button" :disabled="busy || !photo || (!employeeId && !(accountPassword ?? password))" @click="save">{{busy?'正在录入…':'确认录入'}}</button></footer>
  </dialog></Teleport>
 </template>
 <style scoped>

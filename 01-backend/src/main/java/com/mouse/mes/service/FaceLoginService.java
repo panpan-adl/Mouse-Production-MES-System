@@ -70,9 +70,16 @@ public class FaceLoginService {
         templates.save(employeeId, model, embedding);
     }
 
+    public void checkNewEmployeePhoto(String photo) throws GeneralSecurityException {
+        var probe = inference.photoEmbedding(photo);
+        var duplicate = new FaceMatcher(probe);
+        for (var candidate : templates.enrollmentCandidates(model)) duplicate.consider(candidate.userId(), templates.embedding(model, candidate));
+        if (duplicate.hasMatchAtLeast(duplicateThreshold)) throw new IllegalArgumentException("该人脸可能已绑定其他账号，请更换照片或核实已有账号");
+    }
+
     public synchronized void enrollPhoto(long actorId, long employeeId, String password, String photo, boolean administrator)
             throws GeneralSecurityException {
-        requirePassword(actorId, password);
+        if (!administrator) requirePassword(actorId, password);
         if (!administrator && actorId != employeeId) throw new IllegalArgumentException("只能更新本人面部信息");
         var target = users.findById(employeeId);
         if (target == null || !Integer.valueOf(1).equals(target.getStatus()) || Integer.valueOf(1).equals(target.getDeleted())) {
@@ -86,7 +93,7 @@ public class FaceLoginService {
         if (!(duplicateThreshold > 0 && duplicateThreshold <= 1) || duplicate.hasMatchAtLeast(duplicateThreshold)) {
             throw new IllegalArgumentException("该人脸可能已绑定其他账号，请联系管理员核实；本次未保存");
         }
-        requirePassword(actorId, password);
+        if (!administrator) requirePassword(actorId, password);
         templates.save(employeeId, model, FaceMatcher.encode(probe), "PHOTO");
     }
 

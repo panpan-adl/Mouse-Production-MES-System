@@ -10,6 +10,8 @@ export class RequestError extends Error {
   }
 }
 
+declare module 'axios' { interface AxiosRequestConfig { suppressFormError?: boolean } }
+
 const baseURL = '/api'
 
 const service: AxiosInstance = axios.create({
@@ -41,7 +43,7 @@ service.interceptors.request.use(
       expireSession(error.config)
     }
     const message=error.response?.data?.msg||error.message||'请求失败'
-    if(error.config?.method&&error.config.method!=='get')showBusinessFormError(message)
+    if(!error.config?.suppressFormError&&error.config?.method&&error.config.method!=='get')showBusinessFormError(message)
     return Promise.reject(new RequestError(message, error.response?.status, error.code))
   }
 )
@@ -56,7 +58,7 @@ service.interceptors.response.use(
       if (res.code === 401) {
         expireSession(response.config)
       }
-      if(response.config.method!=='get')showBusinessFormError(res.msg||'保存失败，请检查填写内容')
+      if(!response.config.suppressFormError&&response.config.method!=='get')showBusinessFormError(res.msg||'保存失败，请检查填写内容')
       return Promise.reject(new Error(res.msg || '请求失败'))
     }
     return res.data
@@ -66,7 +68,7 @@ service.interceptors.response.use(
       expireSession(error.config)
     }
     const message=error.response?.data?.msg||error.message||'请求失败'
-    if(error.config?.method&&error.config.method!=='get')showBusinessFormError(message)
+    if(!error.config?.suppressFormError&&error.config?.method&&error.config.method!=='get')showBusinessFormError(message)
     return Promise.reject(new RequestError(message, error.response?.status, error.code))
   }
 )
