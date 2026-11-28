@@ -53,7 +53,16 @@ if (-not (Test-Path -LiteralPath $vite)) {
         if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency installation failed.' }
     } finally { Pop-Location }
 }
-if (-not (Test-LocalPort $BackendPort)) {
+if (Test-LocalPort $BackendPort) {
+    if ($PSBoundParameters.ContainsKey('ArtifactName')) {
+        $backendListener = Get-NetTCPConnection -State Listen -LocalPort $BackendPort | Select-Object -First 1
+        $backendProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$($backendListener.OwningProcess)"
+        if (-not $backendProcess -or -not $backendProcess.CommandLine -or
+            $backendProcess.CommandLine.IndexOf($jar, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+            throw "Backend port $BackendPort already has a listener. Stop it before starting $ArtifactName."
+        }
+    }
+} else {
     Start-Process -FilePath $JavaExe -ArgumentList @('-Dfile.encoding=UTF-8', '-jar', "`"$jar`"", "--server.port=$BackendPort", '--server.address=127.0.0.1', '--spring.data.redis.host=127.0.0.1') -WindowStyle Hidden -WorkingDirectory $backendDir -RedirectStandardOutput (Join-Path $LogRoot ($ProcessPrefix+'backend.stdout.log')) -RedirectStandardError (Join-Path $LogRoot ($ProcessPrefix+'backend.stderr.log')) | Out-Null
     Wait-LocalPort $BackendPort 60
     Save-OwnedProcess ($ProcessPrefix+'backend') $BackendPort
@@ -64,14 +73,42 @@ if (-not (Test-LocalPort $FrontendPort)) {
     Wait-LocalPort $FrontendPort
     Save-OwnedProcess ($ProcessPrefix+'frontend') $FrontendPort
 }
-$page = Invoke-WebRequest -Uri "http://127.0.0.1:$FrontendPort/login" -UseBasicParsing -TimeoutSec 10
-if ($page.StatusCode -ne 200) { throw 'Frontend HTTP check failed.' }
-try {
-    Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/api/materials" -UseBasicParsing -TimeoutSec 10 | Out-Null
-    throw 'Protected API accepted an unauthenticated request. Check test-mode settings.'
-} catch {
-    if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 401) { throw }
+function Get-MouseMesLocalStatus([string]$Uri) {
+    $request = [System.Net.WebRequest]::Create($Uri)
+    $request.Proxy = $null
+    $request.Timeout = 5000
+    $response = $null
+    try {
+        $response = $request.GetResponse()
+        return [int]$response.StatusCode
+    } catch [System.Net.WebException] {
+        $response = $_.Exception.Response
+        if ($null -eq $response) { throw }
+        return [int]$response.StatusCode
+    } finally {
+        if ($null -ne $response) { $response.Close() }
+    }
 }
+
+$loginUrl = "http://127.0.0.1:$FrontendPort/login"
+$deadline = [DateTime]::UtcNow.AddSeconds(40)
+do {
+    try {
+        $status = Get-MouseMesLocalStatus $loginUrl
+        if ($status -eq 200) { break }
+        $lastFailure = "HTTP $status"
+    } catch {
+        $lastFailure = $_.Exception.Message
+    }
+    Start-Sleep -Milliseconds 500
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($status -ne 200) { throw "Frontend HTTP check failed for $loginUrl ($lastFailure). See $LogRoot" }
+
+$backendStatus = Get-MouseMesLocalStatus "http://127.0.0.1:$BackendPort/api/materials"
+if ($backendStatus -eq 200) {
+    throw 'Protected API accepted an unauthenticated request. Check test-mode settings.'
+}
+if ($backendStatus -ne 401) { throw "Backend HTTP check failed (HTTP $backendStatus). See $LogRoot" }
 Write-Host ''
 Write-Host "MouseMES is ready: http://127.0.0.1:$FrontendPort/login"
 Write-Host "Logs: $LogRoot"

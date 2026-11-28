@@ -225,6 +225,8 @@ export interface QcInspection {
   createdBy?: number
   createdAt?: string
   items?: QcInspectionItem[]
+  /** Read-only record written by the unified MES inspection workflow. */
+  readOnly?: boolean
 }
 
 export interface QualityStandard {
@@ -460,12 +462,48 @@ export const stockOutApi = {
 }
 
 export const qcInspectionApi = {
+  listProductionReleaseSources: () => request.get<{ id: number; name: string; work_order_id: number }[]>(
+    '/fulfillment/inspection-sources', { params: { kind: 'PROCESS', phase: 'FINAL' } },
+  ),
   list: () => request.get<QcInspection[]>('/qc-inspection/list'),
+  listExecutionRecords: () => request.get<Record<string, any>[]>('/foundation/inspections'),
   byType: (inspectionType: string) => request.get<QcInspection[]>(`/qc-inspection/type/${inspectionType}`),
   byResult: (result: string) => request.get<QcInspection[]>(`/qc-inspection/result/${result}`),
   create: (data: QcInspection) => request.post<QcInspection>('/qc-inspection/add', data),
   update: (id: number, data: QcInspection) => request.put<QcInspection>(`/qc-inspection/${id}`, data),
   remove: (id: number) => request.delete(`/qc-inspection/${id}`),
+}
+
+export function mapExecutionQcInspection(record: Record<string, any>): QcInspection {
+  const quantity = Number(record.quantity || 0)
+  const qualifiedQuantity = Number(record.qualified_quantity || 0)
+  let results: any[] = []
+  try {
+    results = typeof record.results === 'string' ? JSON.parse(record.results) : (record.results || [])
+  } catch {
+    results = []
+  }
+  return {
+    id: Number(record.id),
+    inspectionNo: record.code || `QC-${record.id}`,
+    inspectionType: record.kind === 'PROCESS' ? 'PRODUCTION' : record.kind === 'INCOMING' ? 'INCOMING' : 'FINISHED',
+    sourceOrderId: Number(record.source_id),
+    sourceOrderNo: `${record.source_type === 'TASK' ? '生产任务' : record.source_type === 'PURCHASE' ? '采购单' : '业务单据'} #${record.source_id}`,
+    sampleQuantity: quantity,
+    qualifiedQuantity,
+    defectiveQuantity: Math.max(0, quantity - qualifiedQuantity),
+    qualifiedRate: quantity > 0 ? qualifiedQuantity / quantity * 100 : 0,
+    result: record.status === 'RELEASED' ? 'QUALIFIED' : 'UNQUALIFIED',
+    businessStatus: record.status,
+    createdBy: Number(record.actor_id),
+    createdAt: record.created_at,
+    readOnly: true,
+    items: results.map((entry: any) => ({
+      inspectionItem: entry.item?.name || entry.item?.item_name || '检测项',
+      actualValue: String(entry.actual ?? ''),
+      itemResult: entry.result === 'PASS' ? 'QUALIFIED' : 'UNQUALIFIED',
+    })),
+  }
 }
 
 export const qualityStandardApi = {

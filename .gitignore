@@ -24,3 +24,4 @@ npm_cache/
 /09-face-inference/.venv*/
 
 /01-backend/config/application.properties
+/09-face-inference/.models/

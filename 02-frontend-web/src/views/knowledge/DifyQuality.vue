@@ -50,6 +50,9 @@ async function lookup() {
   }
   try {
     work.value = await request.get<Work>('/dify/op30/work-order', { params: { code: code.value } })
+    const operations = work.value.operations
+    const op30 = operations.filter(operation => operation.sequence === 30)
+    taskNo.value = operations.length === 1 ? operations[0].taskNo : op30.length === 1 ? op30[0].taskNo : ''
   } catch (e) {
     lookupError.value = e instanceof Error ? e.message : '查询失败。'
   } finally {
@@ -68,14 +71,16 @@ const lower = ref<number | string>('')
 const upper = ref<number | string>('')
 const productionError = ref('')
 const productionResult = ref<Result | null>(null)
-const hasOp30 = computed(() => work.value?.operations.some(operation => operation.sequence === 30))
+const taskNo = ref('')
+const selectedOperation = computed(() => work.value?.operations.find(operation => operation.taskNo === taskNo.value))
 function clearProduction() {
+  taskNo.value = ''
   actual.value = lower.value = upper.value = ''
   productionResult.value = null
   productionError.value = ''
 }
 async function runProduction() {
-  if (!work.value || !productionConfigured.value || !hasOp30.value || productionBusy.value) return
+  if (!work.value || !productionConfigured.value || !selectedOperation.value || productionBusy.value) return
   if (typeof actual.value !== 'number' || typeof lower.value !== 'number' || typeof upper.value !== 'number'
       || lower.value >= upper.value) {
     productionError.value = '请填写实测值和工艺上下限，上限必须大于下限。'
@@ -86,7 +91,8 @@ async function runProduction() {
   productionResult.value = null
   try {
     productionResult.value = await request.post<Result>('/dify/op30/production-run', {
-      code: work.value.code, torque: actual.value, lower: lower.value, upper: upper.value,
+      code: work.value.code, taskNo: selectedOperation.value.taskNo,
+      torque: actual.value, lower: lower.value, upper: upper.value,
     }, { timeout: 30000 })
   } catch (e) {
     productionError.value = e instanceof Error ? e.message : 'Dify 运行失败。'
@@ -165,21 +171,24 @@ async function run() {
         <article v-if="work" aria-live="polite">
           <h3>{{ work.code }} · {{ work.product }}</h3>
           <p>计划数量 {{ work.quantity }} · {{ statusNames[work.status] || work.status }}</p>
-          <ul v-if="work.operations.length">
-            <li v-for="operation in work.operations" :key="operation.taskNo">
-              {{ operation.taskNo }} · {{ operation.sequence }} {{ operation.name }}
-            </li>
-          </ul>
-          <p v-if="!hasOp30">该工单没有第 30 道工序。</p>
+          <p v-if="!work.operations.length">该工单暂无生产任务。下发任务后，请刷新工单列表。</p>
           <template v-else>
-            <p>请确认第 30 道工序适用扭矩检验，并按该产品的工艺文件填写上下限。结果供人工复核。</p>
+            <p>请选择需要复核扭矩的工序，按该产品的工艺文件填写上下限。结果供人工复核。</p>
             <p v-if="!productionConfigured">请先配置真实工单的 Dify 应用密钥。</p>
             <form @submit.prevent="runProduction" @input="productionResult = null; productionError = ''">
               <fieldset :disabled="productionBusy">
+                <label>质检工序
+                  <select v-model="taskNo" required @change="actual = lower = upper = ''; productionResult = null; productionError = ''">
+                    <option value="">请选择工序</option>
+                    <option v-for="operation in work.operations" :key="operation.taskNo" :value="operation.taskNo">
+                      {{ operation.taskNo }} · {{ operation.sequence }} {{ operation.name }}
+                    </option>
+                  </select>
+                </label>
                 <label>扭矩下限（N·m）<input v-model.number="lower" type="number" min="0" step="0.000001" required></label>
                 <label>扭矩上限（N·m）<input v-model.number="upper" type="number" min="0" step="0.000001" required></label>
                 <label>实测扭矩（N·m）<input v-model.number="actual" type="number" min="0" step="0.000001" required></label>
-                <button type="submit" :disabled="!productionConfigured">{{ productionBusy ? '正在运行…' : '运行真实工单 Dify 工作流' }}</button>
+                <button type="submit" :disabled="!productionConfigured || !selectedOperation">{{ productionBusy ? '正在运行…' : '运行真实工单 Dify 工作流' }}</button>
               </fieldset>
             </form>
             <p v-if="productionError" class="error" role="alert">{{ productionError }}</p>

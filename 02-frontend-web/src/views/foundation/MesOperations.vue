@@ -82,6 +82,15 @@ const sourceOptions=computed<Row[]>(()=>{
 const sourceLabel=computed(()=>['LINE_ISSUE','LINE_RETURN','PRODUCTION_RECEIPT'].includes(form.kind)?'生产工单':form.kind?.startsWith('PURCHASE')?'原采购单':'销售订单')
 const availableWarehouses=computed(()=>(lookup.warehouses||[]).filter(w=>w.warehouse_code!=='WH-A100-LINE'))
 const isStockOut=computed(()=>['LINE_ISSUE','PURCHASE_RETURN','SALES_SHIPMENT'].includes(form.kind))
+const purchaseItems=ref<Row[]>([])
+const purchaseMaterials=computed<Row[]>(()=>{
+ const materials=new Map<number,Row>()
+ for(const item of purchaseItems.value){
+  const id=Number(item.material_id),old=materials.get(id)
+  materials.set(id,{id,material_code:item.material_code,material_name:item.material_name,unit:item.unit,remaining_quantity:Number(old?.remaining_quantity||0)+Number(item.quantity)-Number(item.received_quantity||0)})
+ }
+ return [...materials.values()].filter(m=>m.remaining_quantity>0)
+})
 const outboundStock=computed<Row[]>(()=>(lookup.stock||[]).filter(stock=>{
  if(Number(stock.quantity)<=0||!Number(stock.lot_id)||!availableWarehouses.value.some(w=>Number(w.id)===Number(stock.warehouse_id)))return false
  if(form.kind==='SALES_SHIPMENT')return (lookup.workOrders||[]).some(w=>Number(w.order_id)===Number(form.source_id)&&w.status==='PRODUCTION_COMPLETED'&&stock.lot_no===`FG-MO-${w.id}`)
@@ -89,6 +98,7 @@ const outboundStock=computed<Row[]>(()=>(lookup.stock||[]).filter(stock=>{
 }))
 function stockedWarehouses(line:Row){return availableWarehouses.value.filter(w=>outboundStock.value.some(s=>Number(s.material_id)===Number(line.material_id)&&Number(s.warehouse_id)===Number(w.id)))}
 const materialOptions=computed<Row[]>(()=>{
+ if(form.kind==='PURCHASE_RECEIPT')return purchaseMaterials.value
  let ids:number[]|undefined
  if(form.kind==='LINE_ISSUE')ids=(lookup.workMaterials||[]).filter(m=>Number(m.unissued_quantity)>0).map(m=>Number(m.material_id))
  if(form.kind==='LINE_RETURN')ids=(lookup.line||[]).filter(l=>Number(l.work_order_id)===Number(form.source_id)&&Number(l.quantity)>0&&!(String(l.lot_no||'').startsWith('FG-MO-')||String(l.lot_no||'').startsWith('WIP-MO-'))).map(l=>Number(l.material_id))
@@ -98,7 +108,10 @@ const materialOptions=computed<Row[]>(()=>{
  if(['LINE_RETURN','PRODUCTION_RECEIPT'].includes(form.kind))for(const id of new Set(ids||[])){if(!options.some(m=>Number(m.id)===id)){const stock=(lookup.line||[]).find(l=>Number(l.material_id)===id);if(stock)options.push({...stock,id})}}
  return options
 })
-const producibleProducts=computed(()=>(lookup.products||[]).filter(p=>(lookup['bom-versions']||[]).some(b=>Number(b.product_id)===Number(p.id))&&(lookup.routes||[]).some(r=>Number(r.product_id)===Number(p.id))))
+const workBomOptions=computed(()=>(lookup['bom-versions']||[]).filter(b=>Number(b.product_id)===Number(form.product_id)))
+const workBomNeedsComponents=computed(()=>Number(workBomOptions.value.find(b=>Number(b.id)===Number(form.bom_id))?.requires_components)===1)
+const preparingWorkBom=ref(false)
+let workBomRequest=0
 const packageStock=computed(()=>(lookup.stock||[]).filter(s=>[2,3].includes(Number(s.material_type))&&Number(s.quantity)>0&&availableWarehouses.value.some(w=>Number(w.id)===Number(s.warehouse_id))))
 const packageOrders=computed(()=>(lookup.orders||[]).filter(o=>Number(o.customerId||o.customer_id)===Number(form.customer_id)||(lookup.customers||[]).some(c=>Number(c.id)===Number(form.customer_id)&&c.customer_name===(o.customerName||o.customer_name))))
 const sourceName=(r:Row)=>[r.po_no||r.poNo||r.orderNo||r.order_no||r.code||r.id,r.supplier_name||r.product_name||''].filter(Boolean).join(' · ')
@@ -110,16 +123,24 @@ const lotOptions=(l:Row)=>{
   const lots=new Map<number,Row>();for(const s of source.filter(s=>Number(s.material_id)===Number(l.material_id)&&Number(s.quantity)>0)){const old=lots.get(Number(s.lot_id));lots.set(Number(s.lot_id),{...s,quantity:Number(s.quantity)+Number(old?.quantity||0)})}return [...lots.values()]
 }
 const docKinds:Row={PURCHASE_RECEIPT:'采购分批入库',PURCHASE_RETURN:'供应商退货',PRODUCTION_RECEIPT:'产成品分批入库',SALES_SHIPMENT:'销售分批发货',SALES_RETURN:'销售退货',LINE_ISSUE:'生产领料/补领',LINE_RETURN:'生产退料'}
-async function run(action:()=>Promise<any>){if(busy.value)return;busy.value=true;error.value='';try{await action();message.value='操作成功';await lookups();await load();if(createdWork.value){createdWork.value=undefined;message.value='生产工单已创建，填写窗口已关闭；可新增领料单并选择该工单继续办理领料'}}catch(e:any){error.value=e.message}finally{busy.value=false}}
+async function run(action:()=>Promise<any>){if(busy.value)return;busy.value=true;error.value='';message.value='';try{await action();if(!message.value)message.value='操作成功';await lookups();await load();if(createdWork.value){createdWork.value=undefined;message.value='生产工单已创建，填写窗口已关闭；可新增领料单并选择该工单继续办理领料'}}catch(e:any){error.value=e.message}finally{busy.value=false}}
 async function load(){error.value='';detail.value=[];selected.value=undefined;try{
   if(tab.value==='barcode'){rows.value=[];return}
   if(['monitor','cache'].includes(tab.value)){const monitor=await request.get<Row>(`/mes/${tab.value}`);rows.value=Object.entries(monitor).map(([name,value])=>({name,content:typeof value==='object'?JSON.stringify(value):String(value)}));return}
   const data=await request.get<Row[]>(tab.value==='work-orders'?'/fulfillment/work-orders':tab.value==='rotations'?'/foundation/rotations':`/mes/${tab.value}`);rows.value=tab.value==='documents'&&dedicatedKind.value?data.filter(d=>d.kind===dedicatedKind.value&&(!route.query.sourceId||Number(d.source_id)===Number(route.query.sourceId))):Array.isArray(route.meta.documentKinds)?data.filter(d=>groupedKinds.value.includes(d.kind)&&(!documentFilter.value||d.kind===documentFilter.value)):data
 }catch(e:any){error.value=e.message;rows.value=[]}}
 async function lookups(){await Promise.all(['materials','products','warehouses','stations','qc-templates','qc-items','qc-lines','defects','users','bom-versions','routes','units','roles','suppliers'].map(async k=>lookup[k]=await request.get<Row[]>(`/foundation/${k}`)));if(can(1,2,3))lookup.planning=await request.get<Row[]>('/mes/planning');lookup.people=await request.get<Row[]>('/mes/assignable-people?role=3');lookup.locations=await request.get<Row[]>('/fulfillment/locations');lookup.stock=await request.get<Row[]>('/fulfillment/stock');lookup.orders=await request.get<Row[]>('/orders');lookup.customers=await request.get<Row[]>('/foundation/customers');lookup.workOrders=await request.get<Row[]>('/fulfillment/work-orders');lookup.purchases=await request.get<Row[]>('/fulfillment/purchases');if(can(1,2,3,4,5,6,10))lookup.line=await request.get<Row[]>('/mes/line-stock')}
+const inspectionTemplateLoading=ref(false)
+const automaticInspectionProduct=ref<number>()
+const automaticInspectionKinds=['PURCHASE_RECEIPT','SALES_SHIPMENT']
+const usesAutomaticInspection=computed(()=>automaticInspectionKinds.includes(String(form.document_kind)))
+let inspectionTemplateRequest=0
 function open(kind:string,row?:Row){error.value='';selected.value=row;Object.keys(form).forEach(k=>delete form[k]);form.id=row?.id;modal.value=kind
+  inspectionTemplateRequest++
+  inspectionTemplateLoading.value=false
+  automaticInspectionProduct.value=undefined
   if(kind==='dispatch')Object.assign(form,{station_id:row?.station_id,owner_id:lookup.people?.find(r=>r.roleId===3)?.id,start_at:new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16),end_at:new Date(Date.now()+Number(auth.settings.DEFAULT_DURATION_MINUTES||60)*60000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)})
-  if(kind==='work')Object.assign(form,{product_id:producibleProducts.value[0]?.id||'',order_id:'',quantity:1})
+  if(kind==='work')Object.assign(form,{product_id:lookup.products?.find(p=>lookup['bom-versions']?.some(b=>Number(b.product_id)===Number(p.id)))?.id||'',order_id:'',quantity:1})
   if(kind==='item')Object.assign(form,{inventory_id:'',quantity:1})
   if(kind==='package')Object.assign(form,{customer_id:'',order_id:'',length_mm:100,width_mm:100,height_mm:100,net_weight:1,gross_weight:1.2})
   if(kind==='work'||kind==='decompose')form.owner_id=lookup.people?.find(p=>p.roleId===3)?.id
@@ -127,19 +148,129 @@ function open(kind:string,row?:Row){error.value='';selected.value=row;Object.key
   if(kind==='document'){form.source_id='';form.warehouse_id=availableWarehouses.value[0]?.id||'';form.name=docKinds[dedicatedKind.value||documentFilter.value||groupedKinds.value[0]||'PURCHASE_RECEIPT']+'单';form.business_date=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);form.kind=dedicatedKind.value||documentFilter.value||groupedKinds.value[0]||'PURCHASE_RECEIPT';if(route.query.sourceId&&sourceOptions.value.some(p=>Number(p.id)===Number(route.query.sourceId)))form.source_id=Number(route.query.sourceId);docLines.value=[{material_id:'',lot_id:'',lot_no:'',location_id:'',quantity:1}]}
   if(kind==='disposition')form.decision='REWORK'
   if(kind==='notice')form.kind='info'
-  if(kind==='inspect'){form.template_id='';form.qualified_quantity=row?.quantity;form.results={}}
+  if(kind==='inspect'){
+    form.template_id='';form.qualified_quantity=row?.quantity;form.results={};form.document_kind=row?.document_kind
+    if(row?.document_id&&automaticInspectionKinds.includes(String(row.document_kind)))void autoInspectionTemplate(Number(row.document_id))
+  }
+  if(kind==='inspect-document'){
+    form.document_kind=row?.kind;form.results={}
+    const templates=(lookup['qc-templates']||[]).filter(t=>t.kind===(row?.kind==='PURCHASE_RECEIPT'?'INCOMING':'SHIPPING'))
+    const autoMatch=automaticInspectionKinds.includes(String(row?.kind))
+    form.template_id=!autoMatch&&templates.length===1?templates[0].id:''
+    form.lines=detail.value.map(line=>({line_id:line.id,material_name:line.material_name,material_code:line.material_code,lot_no:line.lot_no,quantity:Number(line.quantity),qualified_quantity:Number(line.quantity),selected:line.qc_status!=='RELEASED',qc_status:line.qc_status}))
+    if(row?.id&&autoMatch)void autoInspectionTemplate(Number(row.id))
+  }
 }
-const inspectionItems=computed(()=>lookup['qc-lines']?.filter(r=>Number(r.template_id)===Number(form.template_id)).map(l=>lookup['qc-items']?.find(i=>i.id===l.item_id)).filter(Boolean) as Row[]||[])
+async function autoInspectionTemplate(documentId:number){
+  const requestId=++inspectionTemplateRequest
+  const mode=modal.value
+  const isCurrent=()=>requestId===inspectionTemplateRequest&&modal.value===mode
+  inspectionTemplateLoading.value=true
+  try{
+    const [template]=await request.post<Row[]>(`/mes/documents/${documentId}/inspection-templates`,{})
+    if(!isCurrent())return
+    if(!template)throw new Error('检测清单加载失败，请重新打开检验窗口')
+    const [lines,items]=await Promise.all([
+      request.get<Row[]>('/foundation/qc-lines'),
+      request.get<Row[]>('/foundation/qc-items'),
+    ])
+    if(!isCurrent())return
+    lookup['qc-lines']=lines
+    lookup['qc-items']=items
+    lookup['qc-templates']=[...(lookup['qc-templates']||[]).filter(t=>Number(t.id)!==Number(template.id)),template]
+    automaticInspectionProduct.value=Number(template.product_id)
+    form.results={}
+    form.template_id=template.id
+  }catch(e:any){
+    if(isCurrent())error.value=e.message
+  }finally{
+    if(isCurrent())inspectionTemplateLoading.value=false
+  }
+}
+const inspectionItems=computed(()=>lookup['qc-lines']?.filter(r=>Number(r.template_id)===Number(form.template_id)).map(l=>lookup['qc-items']?.find(i=>Number(i.id)===Number(l.item_id))).filter(Boolean) as Row[]||[])
+const bulkInspectionLines=computed<Row[]>(()=>Array.isArray(form.lines)?form.lines:[])
+const selectedInspectionLines=computed(()=>bulkInspectionLines.value.filter(line=>line.selected))
+const automaticInspectionTemplates=computed(()=>(lookup['qc-templates']||[]).filter(t=>
+  t.kind===(form.document_kind==='PURCHASE_RECEIPT'?'INCOMING':'SHIPPING')
+  &&Number(t.product_id)===automaticInspectionProduct.value
+  &&lookup['qc-lines']?.some(line=>Number(line.template_id)===Number(t.id))))
+const bulkInspectionTemplates=computed(()=>usesAutomaticInspection.value
+  ?automaticInspectionTemplates.value
+  :(lookup['qc-templates']||[]).filter(t=>t.kind===(form.document_kind==='PURCHASE_RECEIPT'?'INCOMING':'SHIPPING')))
+const lineInspectionTemplates=computed(()=>usesAutomaticInspection.value
+  ?automaticInspectionTemplates.value
+  :(lookup['qc-templates']||[]).filter(t=>t.kind!=='PROCESS'))
+const inspectionTemplateReady=computed(()=>!inspectionTemplateLoading.value&&inspectionItems.value.length>0&&
+  (!usesAutomaticInspection.value||automaticInspectionTemplates.value.some(t=>Number(t.id)===Number(form.template_id))))
+async function startDocumentInspection(row:Row){
+  if(busy.value||!can(4))return
+  busy.value=true
+  error.value=''
+  message.value=''
+  try{
+    detail.value=await request.get<Row[]>(`/mes/documents/${row.id}/lines`)
+    if(!detail.value.some(line=>line.qc_status!=='RELEASED')){
+      message.value='该单据的批次已全部放行'
+      return
+    }
+    documentDetailOpen.value=false
+    open('inspect-document',row)
+  }catch(e:any){error.value=e.message}
+  finally{busy.value=false}
+}
+async function postDocument(row:Row){
+  if(busy.value)return
+  if(automaticInspectionKinds.includes(row.kind)){
+    busy.value=true
+    error.value=''
+    message.value=''
+    try{
+      const batches=await request.get<Row[]>(`/mes/documents/${row.id}/lines`)
+      if(batches.some(line=>line.qc_status!=='RELEASED')){
+        if(can(4)){
+          detail.value=batches
+          open('inspect-document',row)
+        }else{
+          await request.post(`/mes/documents/${row.id}/inspection-templates`,{})
+          message.value=`${row.code} 的检测清单已准备，请由质检员在「质量管理 → 质检任务」完成批次检验，再执行过账。`
+        }
+        return
+      }
+    }catch(e:any){error.value=e.message;return}
+    finally{busy.value=false}
+  }
+  await run(()=>request.post(`/mes/documents/${row.id}/post`))
+}
 function result(id:any){if(!form.results[id])form.results[id]={actual:'',result:'PASS'};return form.results[id]}
-async function save(){await run(async()=>{
+async function save(){
+  if(modal.value==='work'&&(preparingWorkBom.value||workBomNeedsComponents.value||!form.bom_id))return
+  await run(async()=>{
   switch(modal.value){
     case 'report':await request.post('/mes/reports',form);break
     case 'dispatch':await request.post(`/mes/tasks/${form.id}/dispatch`,form);break
     case 'disposition':await request.post(`/mes/nonconformities/${form.id}/disposition`,form);break
     case 'rework':await request.post(`/mes/reworks/${selected.value?.rework_id}/complete`,form);break
     case 'notice':await request.post('/mes/notices',form);await auth.loadNotifications();break
-    case 'document':{const data={...form,lines:docLines.value.map(l=>({...l,location_id:l.location_id||null,lot_id:l.lot_id||null,unit_id:l.unit_id||null}))};if(form.id)await request.put(`/mes/documents/${form.id}`,data);else await request.post('/mes/documents',data);break}
-    case 'inspect':await request.post(`/mes/document-lines/${form.id}/inspect`,form);break
+    case 'document':{
+      if(form.kind==='PURCHASE_RECEIPT'){
+        for(const line of docLines.value){
+          const material=purchaseMaterials.value.find(m=>Number(m.id)===Number(line.material_id))
+          if(!material)throw new Error('请选择原采购单中尚未收完的物料，名称相近但编号不同的物料不能替代')
+          const same=docLines.value.filter(l=>Number(l.material_id)===Number(line.material_id))
+          if(same.every(l=>!l.unit_id)&&same.reduce((sum,l)=>sum+Number(l.quantity),0)>Number(material.remaining_quantity)+0.0000001)throw new Error(`${material.material_code}（${material.material_name}）本次合计入库数量超过剩余可收 ${material.remaining_quantity} ${material.unit}`)
+        }
+      }
+      const data={...form,lines:docLines.value.map(l=>({...l,location_id:l.location_id||null,lot_id:l.lot_id||null,unit_id:l.unit_id||null}))};if(form.id)await request.put(`/mes/documents/${form.id}`,data);else await request.post('/mes/documents',data);break}
+    case 'inspect':
+      if(!inspectionTemplateReady.value)throw new Error('请先加载适用的检测模板及检测项')
+      await request.post(`/mes/document-lines/${form.id}/inspect`,form);break
+    case 'inspect-document':{
+      if(!inspectionTemplateReady.value)throw new Error('请先加载适用的检测模板及检测项')
+      if(!selectedInspectionLines.value.length)throw new Error('请至少选择一个物料批次')
+      const saved=await request.post<{checked_count:number}>(`/mes/documents/${form.id}/inspect`,{template_id:form.template_id,results:form.results,lines:selectedInspectionLines.value.map(line=>({line_id:line.line_id,qualified_quantity:Number(line.qualified_quantity)}))})
+      message.value=`已保存 ${saved.checked_count} 个物料批次的检验结果；全部放行后可执行过账`
+      break
+    }
     case 'package':{const id=await request.post<number>('/mes/packages',{...form,customer_id:form.customer_id||null,order_id:form.order_id||null});await showQr(id);break}
     case 'item':await request.post(`/mes/packages/${form.id}/items`,form);break
     case 'child':await request.post(`/mes/packages/${form.id}/children`,form);break
@@ -155,7 +286,7 @@ async function show(row:Row){selected.value=row;if(tab.value==='documents')detai
 async function showSop(row:Row){images.value.forEach(URL.revokeObjectURL);images.value=[];try{const sops=await request.get<Row[]>(`/mes/task-sops/${row.id}`);for(const sop of sops){const response=await fetch(sop.image_path,{headers:{Authorization:`Bearer ${auth.currentUser?.token}`}});if(!response.ok)throw new Error('SOP图片读取失败');images.value.push(URL.createObjectURL(await response.blob()))}if(!sops.length)message.value='该工序尚未配置启用的SOP'}catch(e:any){error.value=e.message}}
 async function barcode(){try{const data=await request.get<Row>('/mes/barcode',{params:{kind:form.barcode_kind||'MATERIAL',id:form.barcode_id}});qrContent.value=data.content;qrImage.value=await QRCode.toDataURL(data.content,{width:280,margin:4,errorCorrectionLevel:'M'});barcodeImage.value=/^[\x20-\x7e]{1,100}$/.test(data.content)?barcodeSvg(data.content):''}catch(e:any){error.value=e.message}}
 async function showQr(id:number){try{const data=await request.get<Row>('/mes/barcode',{params:{kind:'PACKAGE',id}});qrContent.value=data.content;qrImage.value=await QRCode.toDataURL(data.content,{width:280,margin:4,errorCorrectionLevel:'M'})}catch(e:any){error.value=e.message}}
-function resetContext(kind=false){if(kind){form.source_id='';form.name=(docKinds[form.kind]||'仓储')+'单';}lookup.workMaterials=[];lookup.returnLots=[];docLines.value=[{material_id:'',unit_id:'',lot_id:'',lot_no:'',location_id:'',quantity:1}]}
+function resetContext(kind=false){if(kind){form.source_id='';form.name=(docKinds[form.kind]||'仓储')+'单';}delete form.receipt_batch;delete form.receipt_location;lookup.workMaterials=[];lookup.returnLots=[];docLines.value=[{material_id:'',unit_id:'',lot_id:'',lot_no:'',location_id:'',quantity:1}]}
 function materialChanged(line:Row){
  line.lot_id='';line.unit_id='';line.location_id=''
  if(['LINE_ISSUE','SALES_SHIPMENT'].includes(form.kind)){
@@ -165,16 +296,84 @@ function materialChanged(line:Row){
   const lots=lotOptions(line);if(lots.length===1){line.lot_id=lots[0].lot_id;chooseLot(line)}
  }
 }
-function warehouseChanged(){for(const line of docLines.value){line.location_id='';if(isStockOut.value)line.lot_id=''}}
+function warehouseChanged(){form.receipt_location='';for(const line of docLines.value){line.location_id='';if(isStockOut.value)line.lot_id=''}}
+const receiptLocations=computed(()=>(lookup.locations||[]).filter(l=>Number(l.warehouse_id)===Number(form.warehouse_id)))
+function fillPurchaseReceipt(preserve=true){
+ if(form.kind!=='PURCHASE_RECEIPT'||!form.source_id)return
+ const previous=docLines.value
+ const batches=[...new Set(previous.map(l=>String(l.lot_no||'').trim()).filter(Boolean))]
+ if(form.receipt_batch==null)form.receipt_batch=batches.length===1?batches[0]:''
+ if(!receiptLocations.value.some(l=>Number(l.id)===Number(form.receipt_location))){
+  const locations=[...new Set(previous.map(l=>Number(l.location_id)).filter(id=>receiptLocations.value.some(l=>Number(l.id)===id)))]
+  form.receipt_location=locations.length===1?locations[0]:receiptLocations.value.length===1?receiptLocations.value[0].id:''
+ }
+ docLines.value=purchaseMaterials.value.flatMap(material=>{
+  const existing=previous.filter(l=>Number(l.material_id)===Number(material.id))
+  if(preserve&&existing.length)return existing
+  return [{material_id:material.id,unit_id:'',lot_id:'',lot_no:existing[0]?.lot_no||form.receipt_batch||'',location_id:existing[0]?.location_id||form.receipt_location||'',quantity:Number(material.remaining_quantity)}]
+ })
+}
+function applyReceiptCommon(){
+ const batch=String(form.receipt_batch||'').trim(),location=Number(form.receipt_location)
+ if(!batch||!receiptLocations.value.some(l=>Number(l.id)===location)){error.value='请填写本次收货批次号，并选择当前仓库的有效库位';return}
+ for(const line of docLines.value){line.lot_no=batch;line.lot_id='';line.location_id=location}
+ error.value=''
+}
 function chooseLot(line:Row){const stock=(lookup.stock||[]).filter(s=>Number(s.warehouse_id)===Number(form.warehouse_id)&&Number(s.material_id)===Number(line.material_id)&&Number(s.lot_id)===Number(line.lot_id)&&Number(s.quantity)>0);const locations=[...new Set(stock.map(s=>s.location_id))];if(isStockOut.value)line.location_id=locations.length===1?(locations[0]||''):'';else line.location_id=lookup.locations?.find(l=>Number(l.warehouse_id)===Number(form.warehouse_id))?.id||''}
 async function fillWorkMaterials(){if(!form.source_id)return;const uses=(lookup.workMaterials||[]).filter(m=>Number(m.unissued_quantity)>0);if(!uses.length){error.value='该工单没有待领物料，请检查BOM或已领料记录';return}const lines:Row[]=[];for(const m of uses){let remaining=Number(m.unissued_quantity);for(const stock of (lookup.stock||[]).filter(i=>Number(i.warehouse_id)===Number(form.warehouse_id)&&Number(i.material_id)===Number(m.material_id)&&Number(i.quantity)>0)){if(remaining<=0)break;const take=Math.min(remaining,Number(stock.quantity));lines.push({material_id:m.material_id,quantity:take,unit_id:'',lot_id:stock.lot_id,location_id:stock.location_id||''});remaining-=take}if(remaining>0)lines.push({material_id:m.material_id,quantity:remaining,unit_id:'',lot_id:'',location_id:''})}docLines.value=lines;error.value=lines.some(l=>!l.lot_id)?'部分物料库存不足或缺少批次，请补充采购入库或更换仓库后再保存':''}
-function applyRoute(){documentFilter.value='';modal.value='';qrImage.value='';qrContent.value='';const requested=String(props.initialTab||route.meta.mesTab||route.query.tab||'');const next=tabs.value.some(t=>t[0]===requested)?requested:tabs.value[0]?.[0]||'calendar';if(tab.value===next)load();else tab.value=next}
+async function loadRouteRows(){
+  const requestedPath=route.fullPath
+  await load()
+  if(requestedPath!==route.fullPath||tab.value!=='documents'||!can(4)||!route.query.inspectionDocument)return
+  const id=Number(route.query.inspectionDocument)
+  const row=rows.value.find(r=>Number(r.id)===id&&['DRAFT','CONFIRMED'].includes(r.status)&&automaticInspectionKinds.includes(r.kind))
+  if(row)await startDocumentInspection(row)
+  else if(!error.value)message.value='该单据已办结或不在当前待检列表'
+}
+function applyRoute(){documentFilter.value='';modal.value='';qrImage.value='';qrContent.value='';const requested=String(props.initialTab||route.meta.mesTab||route.query.tab||'');const next=tabs.value.some(t=>t[0]===requested)?requested:tabs.value[0]?.[0]||'calendar';if(tab.value===next)void loadRouteRows();else tab.value=next}
 watch(modal,(value,old)=>{if(props.formOnly&&old&&!value)emit('close')})
-watch(tab,()=>{if(ready.value)load()})
+watch(tab,()=>{if(ready.value)void loadRouteRows()})
 watch(()=>route.fullPath,()=>{if(ready.value)applyRoute()})
-watch(()=>form.product_id,()=>{if(modal.value==='work'){form.bom_id=lookup['bom-versions']?.find(b=>Number(b.product_id)===Number(form.product_id))?.id||'';form.route_id=lookup.routes?.find(r=>Number(r.product_id)===Number(form.product_id))?.id||''}})
+watch([modal,()=>form.product_id],async ([kind,productId])=>{
+ const revision=++workBomRequest
+ preparingWorkBom.value=false
+ if(kind!=='work')return
+ error.value=''
+ const choices=workBomOptions.value
+ if(!choices.some(b=>Number(b.id)===Number(form.bom_id)))form.bom_id=choices[0]?.id||''
+ delete form.route_id
+ if(!Number(productId)||choices.length)return
+ preparingWorkBom.value=true
+ try{
+  const bom=await request.post<Row>(`/foundation/products/${productId}/ensure-bom`,{})
+  if(revision!==workBomRequest||modal.value!=='work'||form.product_id!==productId)return
+  lookup['bom-versions']=[bom,...(lookup['bom-versions']||[]).filter(b=>Number(b.id)!==Number(bom.id))]
+  form.bom_id=bom.id
+ }catch(e:any){if(revision===workBomRequest)error.value=e.message}
+ finally{if(revision===workBomRequest)preparingWorkBom.value=false}
+})
 let sourceRequest=0
-watch(()=>[form.kind,form.source_id],async()=>{const revision=++sourceRequest;if(modal.value!=='document'||!form.source_id)return;try{if(['PURCHASE_RETURN','SALES_RETURN'].includes(form.kind)){const lots=await request.get<Row[]>('/mes/return-lots',{params:{kind:form.kind,source:form.source_id}});if(revision===sourceRequest)lookup.returnLots=lots.map(l=>({...l,returned_quantity:Number(l.received_quantity)-Number(l.quantity)}))}if(['LINE_ISSUE','LINE_RETURN'].includes(form.kind)){const materials=await request.get<Row[]>(`/fulfillment/work-orders/${form.source_id}/materials`);if(revision===sourceRequest)lookup.workMaterials=materials}}catch(e:any){if(revision===sourceRequest){lookup.returnLots=[];error.value=e.message}}})
+watch(()=>[form.kind,form.source_id],async()=>{
+ const revision=++sourceRequest;purchaseItems.value=[]
+ if(modal.value!=='document'||!form.source_id)return
+ try{
+  if(form.kind==='PURCHASE_RECEIPT'){
+   const items=await request.get<Row[]>(`/fulfillment/purchases/${form.source_id}/items`)
+   if(revision!==sourceRequest)return
+   purchaseItems.value=items
+   if(!form.id)fillPurchaseReceipt()
+   else for(const line of docLines.value){
+    if(!purchaseMaterials.value.some(m=>Number(m.id)===Number(line.material_id))){
+     line.material_id=purchaseMaterials.value.length===1?purchaseMaterials.value[0].id:''
+     line.unit_id='';line.lot_id='';delete line.source_line_id
+    }
+   }
+   error.value=''
+  }
+  if(['PURCHASE_RETURN','SALES_RETURN'].includes(form.kind)){const lots=await request.get<Row[]>('/mes/return-lots',{params:{kind:form.kind,source:form.source_id}});if(revision===sourceRequest)lookup.returnLots=lots.map(l=>({...l,returned_quantity:Number(l.received_quantity)-Number(l.quantity)}))}
+  if(['LINE_ISSUE','LINE_RETURN'].includes(form.kind)){const materials=await request.get<Row[]>(`/fulfillment/work-orders/${form.source_id}/materials`);if(revision===sourceRequest)lookup.workMaterials=materials}
+ }catch(e:any){if(revision===sourceRequest){lookup.returnLots=[];error.value=e.message}}
+})
 onMounted(async()=>{try{await auth.refreshSettings();await lookups();ready.value=true;applyRoute();if(props.formOnly)open('work');await auth.loadNotifications()}catch(e:any){error.value=e.message}})
 onBeforeUnmount(()=>images.value.forEach(URL.revokeObjectURL))
 
@@ -206,7 +405,14 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
   <p v-if="dedicated&&ready&&!rows.length&&!error" class="text-sm text-gray-500 p-5 bg-white rounded-xl border mb-4">暂无{{pageTitle}}记录，可通过上方按钮开始创建。仓储单据由仓管员执行，生产工单由生产主管下达。</p>
   <QueryTable v-if="tab!=='barcode'" :rows="fittedDocuments ? pageRows : tableRows" :columns="warehouseDocuments ? warehouseColumns : purchaseDocuments ? purchaseColumns : visibleCols" class="mes-record-table" :class="{'warehouse-document-table':warehouseDocuments}" :fit="fittedDocuments">
     <template v-if="fittedDocuments" #heading>操作</template>
-    <template v-if="fittedDocuments" #default="{ row: r }"><div class="flex flex-wrap items-center justify-center gap-2"><button type="button" class="document-view-button" @click="viewDocument(r)">查看</button><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" @click="editDocument(r)">编辑头部与明细</button><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/confirm`))">确认</button><button v-if="r.status==='CONFIRMED'&&can(5)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/post`))">执行过账</button><button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/cancel`))">取消</button></div></template>
+    <template v-if="fittedDocuments" #default="{ row: r }"><div class="flex flex-wrap items-center justify-center gap-2">
+      <button type="button" class="document-view-button" @click="viewDocument(r)">查看</button>
+      <button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&automaticInspectionKinds.includes(r.kind)&&can(4)" type="button" class="text-blue-600" :disabled="busy||!ready" @click="startDocumentInspection(r)">执行检验</button>
+      <button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" @click="editDocument(r)">编辑头部与明细</button>
+      <button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/confirm`))">确认</button>
+      <button v-if="r.status==='CONFIRMED'&&can(5)" class="text-blue-600" :disabled="busy" @click="postDocument(r)">执行过账</button>
+      <button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/cancel`))">取消</button>
+    </div></template>
   </QueryTable>
   <TablePagination v-if="fittedDocuments" v-model:page="page" v-model:page-size="pageSize" :total="total" :label="pageTitle" />
   <div v-if="qrImage" class="bg-white rounded-xl border p-5 my-5"><h2 class="font-semibold">生产要素二维码</h2><img :src="qrImage" alt="可扫描的生产要素二维码" width="280" height="280"/><p>{{qrContent}}</p><a :href="qrImage" download="MES-qrcode.png" class="text-blue-600">下载二维码</a></div>
@@ -215,7 +421,7 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
     <button v-if="tab==='rotations'&&can(1,2)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/rotations/${r.id}/generate`))">生成轮班日历</button>
     <template v-if="tab==='nonconformities'"><button v-if="r.status==='SCRAP_PENDING'&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/nonconformities/${r.id}/scrap`))">执行整批报废</button><button v-if="r.status==='OPEN'&&can(4)" class="text-blue-600" :disabled="busy||!ready" @click="open('disposition',r)">审批处置</button><button v-if="r.rework_status==='PENDING'&&can(3)" class="text-blue-600" :disabled="busy||!ready" @click="open('rework',r)">提交返工结果</button></template>
     <template v-if="tab==='reports'&&r.status==='PENDING'&&can(1,2)"><button class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/reports/${r.id}/confirm`))">确认报工并扣料</button><button class="text-red-600" @click="rejectReport(r)">驳回</button></template>
-    <template v-if="tab==='documents'"><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" @click="editDocument(r)">编辑头部与明细</button><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/confirm`))">确认</button><button v-if="r.status==='CONFIRMED'&&can(5)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/post`))">执行过账</button><button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/cancel`))">取消</button></template>
+    <template v-if="tab==='documents'"><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" @click="editDocument(r)">编辑头部与明细</button><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/confirm`))">确认</button><button v-if="r.status==='CONFIRMED'&&can(5)" class="text-blue-600" :disabled="busy" @click="postDocument(r)">执行过账</button><button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/cancel`))">取消</button></template>
     <template v-if="tab==='packages'"><button class="text-blue-600" @click="showQr(r.id)">包装箱二维码</button><button class="text-blue-600" @click="show(r)">追溯箱内物料</button><template v-if="r.status==='DRAFT'&&can(5)"><button class="text-blue-600" :disabled="busy||!ready" @click="open('item',r)">装入物料</button><button class="text-blue-600" :disabled="busy||!ready" @click="open('child',r)">装入子箱</button><button class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/packages/${r.id}/confirm`))">确认装箱</button></template></template>
     <template v-if="tab==='jobs'"><router-link to="/foundation/jobs" class="text-blue-600">配置启用与间隔</router-link><button v-if="r.enabled" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/jobs/${r.code}/run`))">立即执行</button></template>
     <button v-if="tab==='sessions'" class="text-red-600" @click="revokeSession(r)">让此会话重新登录</button>
@@ -235,13 +441,28 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
       <p v-if="documentDetailBusy" role="status">正在加载明细…</p>
       <p v-else-if="documentDetailError" role="alert" class="text-red-600">{{documentDetailError}} <button class="text-blue-600" @click="viewDocument(selected!)">重试</button></p>
       <QueryTable v-else :rows="detail" :columns="detail.length ? Object.keys(detail[0]).filter(k=>names[k]).map(k=>({key:k,label:names[k]})) : []" />
+      <div v-if="!documentDetailBusy && !documentDetailError && selected && ['DRAFT','CONFIRMED'].includes(selected.status) && ['PURCHASE_RECEIPT','SALES_SHIPMENT','SALES_RETURN'].includes(selected.kind) && can(4)" class="flex flex-wrap gap-3 mt-4">
+        <button v-if="detail.length" type="button" class="btn-primary" :disabled="busy||!ready" @click="documentDetailOpen=false;open('inspect-document',selected)">整单批量检验（{{detail.length}} 个批次）</button>
+        <button v-for="line in detail" :key="line.id" type="button" class="btn-primary" :disabled="busy || !ready" @click="documentDetailOpen=false;open('inspect',{...line,document_kind:selected?.kind})">
+          检验 {{line.material_name}} · {{line.lot_no}}
+        </button>
+      </div>
     </section>
   </div>
-  <section v-if="detail.length && !fittedDocuments" class="bg-white border rounded-xl mt-5 p-5"><h2 class="font-semibold mb-4">{{selected?.code||selected?.work_order_code}} 明细</h2><QueryTable :rows="detail" :columns="Object.keys(detail[0]).filter(k=>names[k]).map(k=>({key:k,label:names[k]}))" /><div v-if="tab==='documents'&&can(4)" class="flex gap-3 mt-4"><button v-for="r in detail" :key="r.id" class="text-blue-600" :disabled="busy||!ready" @click="open('inspect',r)">检验 {{r.material_name}} · {{r.lot_no}}</button></div></section>
+  <section v-if="detail.length && !fittedDocuments" class="bg-white border rounded-xl mt-5 p-5"><h2 class="font-semibold mb-4">{{selected?.code||selected?.work_order_code}} 明细</h2><QueryTable :rows="detail" :columns="Object.keys(detail[0]).filter(k=>names[k]).map(k=>({key:k,label:names[k]}))" /><div v-if="tab==='documents'&&can(4)" class="flex gap-3 mt-4"><button v-for="r in detail" :key="r.id" class="text-blue-600" :disabled="busy||!ready" @click="open('inspect',{...r,document_kind:selected?.kind})">检验 {{r.material_name}} · {{r.lot_no}}</button></div></section>
   <div v-for="src in images" :key="src" class="bg-white rounded-xl border mt-5 p-5"><img :src="src" alt="当前工序SOP" class="max-w-full" /></div>
-  <div v-if="modal" role="dialog" aria-modal="true" aria-label="业务单据" class="modal-mask fixed inset-0 bg-black/40 z-[80] flex items-center justify-center p-5"><form class="modal-card bg-white rounded-xl p-6 max-w-4xl w-full max-h-[90vh] overflow-auto space-y-4" @submit.prevent="save"><p class="text-xs text-gray-500 mb-3" role="note">退出填写会保留草稿；保存成功后自动关闭。</p><h2 class="text-xl font-semibold">{{({dispatch:'生产任务排产',disposition:'不合格处置审批',rework:'返工结果',notice:'发布公告',document:docKinds[form.kind]?docKinds[form.kind]+'单':'仓储单据草稿',inspect:'物料批次检验',package:'新建包装箱',item:'装入库存物料',child:'关联已确认子箱',split:'拆分工序任务',work:'新建备货或订单工单',decompose:'分解半成品子工单'} as Row)[modal]}}</h2><p v-if="error" class="text-red-600">{{error}}</p>
+  <div v-if="modal" role="dialog" aria-modal="true" aria-label="业务单据" class="modal-mask fixed inset-0 bg-black/40 z-[80] flex items-center justify-center p-5"><form class="modal-card bg-white rounded-xl p-6 max-w-4xl w-full max-h-[90vh] overflow-auto space-y-4" @submit.prevent="save"><p class="text-xs text-gray-500 mb-3" role="note">退出填写会保留草稿；保存成功后自动关闭。</p><h2 class="text-xl font-semibold">{{({dispatch:'生产任务排产',disposition:'不合格处置审批',rework:'返工结果',notice:'发布公告',document:docKinds[form.kind]?docKinds[form.kind]+'单':'仓储单据草稿',inspect:'物料批次检验','inspect-document':'整单批量检验',package:'新建包装箱',item:'装入库存物料',child:'关联已确认子箱',split:'拆分工序任务',work:'新建备货或订单工单',decompose:'分解半成品子工单'} as Row)[modal]}}</h2><p v-if="error" class="text-red-600">{{error}}</p>
     <template v-if="modal==='report'"><label class="block">生产任务<select v-model="form.task_id" required class="border rounded p-2 w-full"><option value="">请选择</option><option v-for="t in lookup.planning?.filter(t=>[1,2].includes(Number(t.task_status))&&(role!==3||Number(t.assigned_user_id)===Number(auth.currentUser?.id)))" :key="t.id" :value="t.id">{{t.task_no}} · {{t.operation_name}} · {{t.assigned_user_name}} · 计划{{t.quantity}}</option></select></label><label v-if="can(1,2)" class="block">实际报工人<select v-model="form.reporter_id" required class="border rounded p-2 w-full"><option v-for="p in lookup.people?.filter(p=>p.roleId===3)" :key="p.id" :value="p.id">{{p.realName}}</option></select></label><label class="block">合格品数量<input v-model="form.good_quantity" type="number" min="0" step="1" required class="border rounded p-2 w-full" /></label><label class="block">不良品数量<input v-model="form.bad_quantity" type="number" min="0" step="1" required class="border rounded p-2 w-full" /></label><label class="block">实际报工时间<input v-model="form.report_time" type="datetime-local" required class="border rounded p-2 w-full" /></label><textarea v-model="form.remark" maxlength="500" placeholder="生产情况与不良现象" class="border rounded p-2 w-full" /><p class="text-sm text-gray-500">主管确认后才扣减线边耗料；含不良品的批次须经过处置与复检。</p></template>
-    <template v-if="modal==='work'"><label class="block">生产产品<select aria-label="生产产品" v-model="form.product_id" required class="border rounded p-2 w-full"><option value="">选择生产产品</option><option v-for="p in lookup.products" :key="p.id" :value="p.id" :disabled="!producibleProducts.some(product=>product.id===p.id)">{{p.product_name}}{{producibleProducts.some(product=>product.id===p.id)?'':'（请先配置BOM及工艺）'}}</option></select></label><p v-if="!producibleProducts.length" class="text-amber-700 text-sm">暂无配置完整BOM与工艺路线的产品，请先在基础配置中心维护后创建工单。</p><label class="block">关联订单（留空为库存备货）<select v-model="form.order_id" class="border rounded p-2 w-full"><option value="">库存备货</option><option v-for="o in lookup.orders" :key="o.id" :value="o.id">{{sourceName(o)}}</option></select></label><label class="block">生产数量<input v-model="form.quantity" type="number" min="1" step="1" required placeholder="生产数量" class="border rounded p-2 w-full" /></label><label class="block">BOM版本<select v-model="form.bom_id" required class="border rounded p-2 w-full"><option value="">选择BOM版本</option><option v-for="b in lookup['bom-versions']?.filter(b=>Number(b.product_id)===Number(form.product_id))" :key="b.id" :value="b.id">{{b.name}} · {{b.version}}</option></select></label><label class="block">工艺路线<select v-model="form.route_id" required class="border rounded p-2 w-full"><option value="">选择工艺路线</option><option v-for="r in lookup.routes?.filter(r=>Number(r.product_id)===Number(form.product_id))" :key="r.id" :value="r.id">{{r.name}} · {{r.version}}</option></select></label></template>
+    <template v-if="modal==='work'">
+      <label class="block">生产产品<select aria-label="生产产品" v-model="form.product_id" required class="border rounded p-2 w-full"><option value="">选择生产产品</option><option v-for="p in lookup.products" :key="p.id" :value="p.id">{{p.product_name}}</option></select></label>
+      <label class="block">关联订单（留空为库存备货）<select v-model="form.order_id" class="border rounded p-2 w-full"><option value="">库存备货</option><option v-for="o in lookup.orders" :key="o.id" :value="o.id">{{sourceName(o)}}</option></select></label>
+      <label class="block">生产数量<input v-model="form.quantity" type="number" min="1" step="1" required placeholder="生产数量" class="border rounded p-2 w-full" /></label>
+      <label class="block">BOM版本<select v-model="form.bom_id" required :disabled="preparingWorkBom" class="border rounded p-2 w-full"><option value="">{{preparingWorkBom?'正在建立 BOM 版本…':'选择 BOM 版本'}}</option><option v-for="b in workBomOptions" :key="b.id" :value="b.id">{{b.name}} · {{b.version}}</option></select></label>
+      <p v-if="workBomNeedsComponents" class="text-amber-700 text-sm">
+        请在「BOM组成」录入实际物料和单台用量，再创建工单。
+        <router-link v-if="auth.hasMenu('/foundation/bom-lines')" class="underline" to="/foundation/bom-lines">打开 BOM 组成</router-link>
+      </p>
+    </template>
     <label v-if="['work','decompose'].includes(modal)" class="block">默认负责人<select v-model="form.owner_id" required class="border rounded p-2 w-full"><option v-for="p in lookup.people?.filter(p=>p.roleId===3)" :key="p.id" :value="p.id">{{p.realName}}</option></select></label>
     <p v-if="modal==='decompose'" class="text-sm text-gray-600">在领料前分解；系统将按已配置的半成品产品、BOM和路线递归建立子工单。半成品完成并入库后，由父工单领用。</p>
     <label v-if="modal==='split'" class="block">拆出数量<input v-model="form.quantity" type="number" min="1" :max="Number(selected?.quantity)-1" step="1" required class="border rounded p-2 w-full" /><span class="text-sm text-gray-500">拆分后请分别给两条任务分派工作站和负责人；总量保持不变。</span></label>
@@ -256,22 +477,50 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
       <p v-if="!sourceOptions.length" class="text-amber-700 text-sm">{{form.kind==='LINE_ISSUE'?'没有可领料的生产工单，请先创建生产工单。':form.kind==='LINE_RETURN'?'没有线边余料可退的工单，请先完成生产领料。':'当前没有符合状态要求的来源单据，请先完成前序业务。'}}</p>
       <label class="block">{{isStockOut?'出库仓库':'入库仓库'}}<select v-model="form.warehouse_id" @change="warehouseChanged" required class="border rounded p-2 w-full" data-testid="document-warehouse"><option value="">请选择仓库</option><option v-for="w in availableWarehouses" :key="w.id" :value="w.id">{{w.warehouse_name}}</option></select></label>
       <label class="block">原因／备注<textarea v-model="form.reason" :required="form.kind?.endsWith('RETURN')" maxlength="500" placeholder="退料或退货须填写原因" class="border rounded p-2 w-full" /></label>
+      <section v-if="form.kind==='PURCHASE_RECEIPT'" class="rounded-xl border border-[#e4d7c1] bg-[#faf5e9] p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-semibold">整单收货明细</h3><p class="text-sm text-gray-500 mt-1">选择原采购单后自动带入全部待收物料，共 {{docLines.length}} 行。数量按剩余可收量填写，可按本次实际到货调整或移除。</p></div><button type="button" class="btn-secondary" :disabled="!purchaseMaterials.length||busy" @click="fillPurchaseReceipt(false)">按订单重新带入全部物料</button></div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+          <label>本次收货批次号<input v-model="form.receipt_batch" maxlength="64" placeholder="填写供应商实际批次号" class="border rounded p-2 w-full" /></label>
+          <label>统一入库库位<select v-model="form.receipt_location" class="border rounded p-2 w-full"><option value="">请选择入库库位</option><option v-for="location in receiptLocations" :key="location.id" :value="location.id">{{location.location_name}}</option></select></label>
+          <button type="button" class="btn-secondary" :disabled="!docLines.length||busy" @click="applyReceiptCommon">应用批次和库位到全部物料</button>
+        </div>
+        <div v-if="docLines.length" class="overflow-x-auto rounded-lg border border-[#e4d7c1] bg-white">
+          <table class="data-table min-w-[900px]"><thead><tr><th>物料 / 编号</th><th>本次到货数量</th><th>供应商批次号</th><th>入库库位</th><th>操作</th></tr></thead><tbody>
+            <tr v-for="(line,index) in docLines" :key="index" data-testid="document-line">
+              <td><select v-model="line.material_id" required :disabled="!materialOptions.length" @change="materialChanged(line)" class="border rounded p-2 w-full min-w-[240px]" data-testid="line-material"><option value="">请选择采购单物料</option><option v-for="material in materialOptions" :key="material.id" :value="material.id">{{material.material_code}} · {{material.material_name}}</option></select></td>
+              <td><input v-model="line.quantity" type="number" min="0.01" step="0.01" required class="border rounded p-2 w-28" data-testid="line-quantity" /><span class="ml-1">{{line.unit_id?lookup.units?.find(u=>Number(u.id)===Number(line.unit_id))?.uom_name:purchaseMaterials.find(m=>Number(m.id)===Number(line.material_id))?.unit}}</span><p class="text-xs text-gray-500 mt-1">剩余可收 {{purchaseMaterials.find(m=>Number(m.id)===Number(line.material_id))?.remaining_quantity??'—'}}</p></td>
+              <td><input v-model="line.lot_no" required maxlength="64" placeholder="实际到货批次" class="border rounded p-2 w-full" /></td>
+              <td><select v-model="line.location_id" required class="border rounded p-2 w-full" data-testid="line-location"><option value="">请选择库位</option><option v-for="location in receiptLocations" :key="location.id" :value="location.id">{{location.location_name}}</option></select></td>
+              <td><button type="button" class="text-red-600 whitespace-nowrap" @click="docLines.splice(index,1)">本次不收</button></td>
+            </tr>
+          </tbody></table>
+        </div>
+        <p v-else class="text-sm text-gray-500">{{!form.source_id?'请先在上方下拉框选择原采购单。':'正在加载采购明细，或该采购单已全部收货。'}}</p>
+      </section>
       <button v-if="form.kind==='LINE_ISSUE'" type="button" :disabled="!form.source_id||!form.warehouse_id" class="text-blue-600 border rounded p-2 disabled:opacity-40" @click="fillWorkMaterials">按工单BOM带出待领物料与批次</button>
-      <div v-for="(line,index) in docLines" :key="index" data-testid="document-line" class="border rounded-xl p-4 space-y-3"><div class="flex justify-between text-sm"><strong>物料明细 {{index+1}}</strong><button v-if="docLines.length>1" type="button" class="text-red-600" @click="docLines.splice(index,1)">移除此行</button></div><div class="grid grid-cols-2 gap-4">
-        <p v-if="!form.source_id" class="text-sm text-amber-700">请先选择上方来源单据／生产工单，再选择物料和批次。</p><p v-else-if="!materialOptions.length" class="text-sm text-amber-700">{{isStockOut?'当前来源没有可出库的物料批次。生产领料需有未领需求及实际库存；销售发货需有该订单已完工入库的成品。':'该来源没有可用物料。产成品入库需工单已完工放行且仍有待入库产出；生产退料需仍有未消耗的原材料。'}}</p><label>物料<select :disabled="!form.source_id || !materialOptions.length" v-model="line.material_id" @change="materialChanged(line)" required class="border rounded p-2 w-full" data-testid="line-material"><option value="">{{!form.source_id?'请先选择上方来源单据／生产工单':materialOptions.length?'请选择物料':'该来源暂无可用物料'}}</option><option v-for="m in materialOptions" :key="m.id" :value="m.id">{{m.material_name}}</option></select></label>
+      <template v-if="form.kind!=='PURCHASE_RECEIPT'"><div v-for="(line,index) in docLines" :key="index" data-testid="document-line" class="border rounded-xl p-4 space-y-3"><div class="flex justify-between text-sm"><strong>物料明细 {{index+1}}</strong><button v-if="docLines.length>1" type="button" class="text-red-600" @click="docLines.splice(index,1)">移除此行</button></div><div class="grid grid-cols-2 gap-4">
+        <p v-if="!form.source_id" class="text-sm text-amber-700">请先选择上方来源单据／生产工单，再选择物料和批次。</p><p v-else-if="!materialOptions.length" class="text-sm text-amber-700">{{form.kind==='PURCHASE_RECEIPT'?'正在核对采购明细，或该采购单已无剩余可收物料。':isStockOut?'当前来源没有可出库的物料批次。生产领料需有未领需求及实际库存；销售发货需有该订单已完工入库的成品。':'该来源没有可用物料。产成品入库需工单已完工放行且仍有待入库产出；生产退料需仍有未消耗的原材料。'}}</p><label>物料<select :disabled="!form.source_id || !materialOptions.length" v-model="line.material_id" @change="materialChanged(line)" required class="border rounded p-2 w-full" data-testid="line-material"><option value="">{{!form.source_id?'请先选择上方来源单据／生产工单':materialOptions.length?'请选择物料':'该来源暂无可用物料'}}</option><option v-for="m in materialOptions" :key="m.id" :value="m.id">{{m.material_code}} · {{m.material_name}}{{form.kind==='PURCHASE_RECEIPT'?` · 剩余可收 ${m.remaining_quantity} ${m.unit}`:''}}</option></select><span v-if="form.kind==='PURCHASE_RECEIPT'&&line.material_id" class="block text-sm text-gray-500 mt-1">仅显示原采购单中的物料，请按物料编号核对；名称相近的其他物料不能替代。</span></label>
         <label>计量单位<select v-model="line.unit_id" class="border rounded p-2 w-full"><option value="">物料基本单位</option><option v-for="u in lookup.units" :key="u.id" :value="u.id">{{u.uom_name}}</option></select></label>
         <label>数量<input v-model="line.quantity" type="number" min="0.01" step="0.01" required class="border rounded p-2 w-full" data-testid="line-quantity" /></label>
         <label v-if="form.kind==='PURCHASE_RECEIPT'">供应商批次号<input v-model="line.lot_no" required placeholder="录入本次实际到货批次" class="border rounded p-2 w-full" /></label>
         <label v-else>物料批次<select v-model="line.lot_id" @change="chooseLot(line)" required class="border rounded p-2 w-full" data-testid="line-lot"><option value="">选择可用批次</option><option v-for="stock in lotOptions(line)" :key="stock.lot_id" :value="stock.lot_id">{{stock.lot_no}} · 可用{{stock.quantity}}{{stock.received_quantity!=null?`／原收${stock.received_quantity}／已退${stock.returned_quantity}`:''}}</option></select></label>
         <label>实际{{isStockOut?'出库':'入库'}}库位<select v-model="line.location_id" class="border rounded p-2 w-full" data-testid="line-location"><option value="">未指定库位</option><option v-for="location in lookup.locations?.filter(location=>Number(location.warehouse_id)===Number(form.warehouse_id))" :key="location.id" :value="location.id">{{location.location_name}}</option></select></label>
       </div><p v-if="line.material_id&&!lotOptions(line).length&&form.kind!=='PURCHASE_RECEIPT'" class="text-amber-700 text-sm"><template v-if="isStockOut&&stockedWarehouses(line).length">当前仓库没有该物料的可用批次，有库存的仓库：{{stockedWarehouses(line).map(w=>w.warehouse_name).join('、')}}。请在上方切换出库仓库。</template><template v-else>当前来源没有可用批次，请先核对实际库存；销售发货仅可使用该订单已完工入库的成品批次。</template></p></div>
-      <button type="button" class="text-blue-600" @click="docLines.push({material_id:'',unit_id:'',lot_id:'',lot_no:'',location_id:'',quantity:1})">＋ 添加物料／批次</button>
+      </template><button type="button" class="text-blue-600" @click="docLines.push({material_id:'',unit_id:'',lot_id:'',lot_no:form.kind==='PURCHASE_RECEIPT'?form.receipt_batch||'':'',location_id:form.kind==='PURCHASE_RECEIPT'?form.receipt_location||'':'',quantity:1})">{{form.kind==='PURCHASE_RECEIPT'?'＋ 拆分同一物料的其他批次':'＋ 添加物料／批次'}}</button>
     </template>
-    <template v-if="modal==='inspect'"><select v-model="form.template_id" required class="border rounded p-2 w-full"><option value="">选择来料/出货模板</option><option v-for="t in lookup['qc-templates']?.filter(t=>t.kind!=='PROCESS')" :key="t.id" :value="t.id">{{t.name}}</option></select><label class="block">合格数量<input v-model="form.qualified_quantity" type="number" min="0" step="0.01" required class="border rounded p-2 w-full" /></label><div v-for="i in inspectionItems" :key="i.id" class="border rounded p-3"><p>{{i.name}} · {{i.standard}}</p><input v-model="result(i.id).actual" required placeholder="实测值或现象" class="border rounded p-2" /><select v-model="result(i.id).result" class="border rounded p-2"><option value="PASS">合格</option><option value="FAIL">不合格</option></select></div></template>
+    <template v-if="modal==='inspect-document'">
+      <h3 class="text-lg font-semibold">整单批量检验 · {{selected?.code}}</h3>
+      <p class="text-sm text-gray-500">下方检测结果将应用到勾选的物料批次，一次提交分别保存检验记录。已放行批次默认不勾选，合格数量可按实测逐项调整。</p>
+      <label>检测模板<select v-model="form.template_id" required :disabled="inspectionTemplateLoading" class="border rounded p-2 w-full" @change="form.results={}"><option value="">{{inspectionTemplateLoading?'正在加载检测模板和检测项…':'请选择检测模板'}}</option><option v-for="template in bulkInspectionTemplates" :key="template.id" :value="template.id">{{template.name}}</option></select></label>
+      <div class="flex gap-4 text-sm"><button type="button" class="underline" @click="bulkInspectionLines.forEach(line=>line.selected=true)">全选</button><button type="button" class="underline" @click="bulkInspectionLines.forEach(line=>line.selected=line.qc_status!=='RELEASED')">仅选未放行批次</button><span>已选 {{selectedInspectionLines.length}} 个批次</span></div>
+      <div class="overflow-x-auto rounded-xl border"><table class="data-table min-w-[650px]"><thead><tr><th>选择</th><th>物料 / 批次</th><th>到货数量</th><th>合格数量</th></tr></thead><tbody><tr v-for="line in bulkInspectionLines" :key="line.line_id"><td><input v-model="line.selected" type="checkbox" :aria-label="'选择'+line.material_name" /></td><td>{{line.material_name}} · {{line.lot_no}}<p class="text-xs text-gray-500">{{line.material_code}}{{line.qc_status==='RELEASED'?' · 已放行':''}}</p></td><td>{{line.quantity}}</td><td><input v-model.number="line.qualified_quantity" type="number" min="0" :max="line.quantity" step="0.01" :required="line.selected" :disabled="!line.selected" class="border rounded p-2 w-28" /></td></tr></tbody></table></div>
+      <p v-if="!inspectionTemplateLoading&&form.template_id&&!inspectionItems.length" class="text-amber-700">请重新打开检验窗口以加载检测项。</p>
+    </template>
+    <template v-if="['inspect','inspect-document'].includes(modal)"><select v-if="modal==='inspect'" v-model="form.template_id" required :disabled="inspectionTemplateLoading" class="border rounded p-2 w-full" @change="form.results={}"><option value="">{{inspectionTemplateLoading?'正在加载检测模板和检测项…':'请选择检测模板'}}</option><option v-for="t in lineInspectionTemplates" :key="t.id" :value="t.id">{{t.name}}</option></select><label v-if="modal==='inspect'" class="block">合格数量<input v-model="form.qualified_quantity" type="number" min="0" step="0.01" required class="border rounded p-2 w-full" /></label><div v-for="i in inspectionItems" :key="i.id" class="border rounded p-3"><p>{{i.name}} · {{i.standard}}</p><input v-model="result(i.id).actual" required :type="i.data_type==='NUMBER'?'number':'text'" :step="i.data_type==='NUMBER'?'any':undefined" placeholder="填写实际检测值或现象" class="border rounded p-2" /><select v-model="result(i.id).result" class="border rounded p-2"><option value="PASS">合格</option><option value="FAIL">不合格</option></select></div></template>
     <template v-if="modal==='package'"><label class="block">客户<select v-model="form.customer_id" @change="form.order_id=''" class="border rounded p-2 w-full"><option value="">不指定客户</option><option v-for="customer in lookup.customers" :key="customer.id" :value="customer.id">{{customer.customer_name}}</option></select></label><label class="block">关联销售订单（可选）<select v-model="form.order_id" class="border rounded p-2 w-full"><option value="">不关联订单</option><option v-for="order in packageOrders" :key="order.id" :value="order.id">{{sourceName(order)}}</option></select></label><div class="grid grid-cols-2 gap-3"><label v-for="(name,key) in {length_mm:'长mm',width_mm:'宽mm',height_mm:'高mm',net_weight:'净重kg',gross_weight:'毛重kg'}" :key="key">{{name}}<input v-model="form[key]" type="number" min="0.01" step="0.01" required class="border rounded p-2 w-full" /></label></div><p class="text-sm text-gray-500">保存后可装入已入库的半成品或成品，也可将已确认的内箱装入外箱。</p></template>
     <template v-if="modal==='item'"><label class="block">可装箱库存<select v-model="form.inventory_id" required class="border rounded p-2 w-full" data-testid="package-stock"><option value="">请选择成品或半成品库存</option><option v-for="stock in packageStock" :key="stock.id" :value="stock.id">{{stock.material_name}} · {{stock.lot_no}} · {{stock.warehouse_name}} · 库存{{stock.quantity}}</option></select></label><label class="block">装箱数量<input v-model="form.quantity" type="number" min="0.01" step="0.01" required class="border rounded p-2 w-full" /></label><p v-if="!packageStock.length" class="text-amber-700 text-sm">没有可装箱的仓库库存。请先完成质检放行和产成品入库；线边在制品不能直接装箱。</p><router-link to="/inventory/product-receipts" class="text-blue-600">前往产成品入库 →</router-link></template>
     <select v-if="modal==='child'" v-model="form.child_id" required class="border rounded p-2 w-full"><option v-for="p in rows.filter(p=>p.status==='CONFIRMED'&&!p.parent_id&&p.id!==form.id)" :key="p.id" :value="p.id">{{p.code}}</option></select>
-    <div class="flex justify-end gap-4"><button type="button" @click="modal=''">取消</button><button :disabled="busy" class="bg-blue-600 text-white rounded px-5 py-2">{{busy?'正在处理…':'保存并校验'}}</button></div>
+    <div class="flex justify-end gap-4"><button type="button" @click="modal=''">取消</button><button :disabled="busy||(modal==='work'&&(preparingWorkBom||workBomNeedsComponents||!form.bom_id))||(modal==='document'&&form.kind==='PURCHASE_RECEIPT'&&!docLines.length)||(['inspect','inspect-document'].includes(modal)&&!inspectionTemplateReady)||(modal==='inspect-document'&&!selectedInspectionLines.length)" class="bg-blue-600 text-white rounded px-5 py-2">{{busy?'正在处理…':modal==='inspect-document'?`提交所选 ${selectedInspectionLines.length} 个批次检验`:'保存并校验'}}</button></div>
   </form></div>
 </component></template>
 
