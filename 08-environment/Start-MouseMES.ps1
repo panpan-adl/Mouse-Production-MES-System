@@ -12,7 +12,7 @@ if (-not (Test-LocalPort 3306)) {
 } else { Write-Host 'MySQL: port 3306 is already listening.' }
 if (-not (Test-LocalPort 6379)) {
     # The Windows Redis build cannot reliably read non-ASCII paths in redis.conf.
-    $redisDir = if ($LocalConfig.redisData) { [string]$LocalConfig.redisData } else { Join-Path (Split-Path $LocalConfig.redisExe -Parent) 'mouse-mes-data' }
+    $redisDir = if ($LocalConfig.redisData) { [string]$LocalConfig.redisData } else { Join-Path $RuntimeRoot 'redis' }
     New-Item -ItemType Directory -Path $redisDir -Force | Out-Null
     $redisConfig = Join-Path $redisDir 'redis.conf'
     $redisDataPath = $redisDir.Replace('\', '/')

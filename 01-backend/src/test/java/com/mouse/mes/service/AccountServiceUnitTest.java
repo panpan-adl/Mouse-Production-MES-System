@@ -52,8 +52,12 @@ class AccountServiceUnitTest {
     }
     @Test void passwordChangeAtomicallyChecksOldPasswordAndBumpsSessionVersion() {
         user();String query="UPDATE t_user SET password=?,update_time=NOW() WHERE id=? AND password=? AND deleted=0";
-        when(db.update(query,"new-password",17L,"old-password")).thenReturn(1);
+        when(db.update(eq(query),anyString(),eq(17L),eq("old-password"))).thenReturn(1);
         service.changePassword(17,"old-password","new-password","new-password");
+        var encoded=org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(db).update(eq(query),encoded.capture(),eq(17L),eq("old-password"));
+        assertNotEquals("new-password",encoded.getValue());
+        assertTrue(com.mouse.mes.util.Passwords.matches("new-password",encoded.getValue()));
         verify(db).update("INSERT INTO mm_account_settings(user_id,session_version) VALUES(?,1) ON DUPLICATE KEY UPDATE session_version=session_version+1",17L);
     }
     @Test void concurrentPasswordChangeDoesNotReportSuccess() {

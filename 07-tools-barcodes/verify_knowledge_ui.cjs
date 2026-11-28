@@ -12,7 +12,7 @@ const output = '.runtime/knowledge-ui';
   let enabled = false, current = null, deletionPending = false, deleted = null;
   const fact = { source: '点胶工序', relation: '使用', target: '点胶机', quote: '点胶工序使用点胶机。', chunkId: 'fixture-build:0' };
   const otherFact = { source: '装配工序', relation: '使用', target: '工作站', quote: '装配工序使用工作站。', chunkId: 'fixture-build:0' };
-  await page.addInitScript(() => localStorage.setItem('ptl_auth', JSON.stringify({ currentUser: { id: 7, roleId: 9, permissionRoleId: 9, realName: '课程界面测试', token: 'ui-fixture-only' } })));
+  await page.addInitScript(() => sessionStorage.setItem('ptl_auth', JSON.stringify({ currentUser: { id: 7, roleId: 9, permissionRoleId: 9, realName: '课程界面测试', token: 'ui-fixture-only' } })));
   await page.route(base + '/api/**', async route => {
     const req = route.request(), path = new URL(req.url()).pathname;
     let data = [];
@@ -35,7 +35,7 @@ const output = '.runtime/knowledge-ui';
     await route.fulfill({ json: { code: 200, msg: 'success', data } });
   });
   try {
-    await page.goto(base + '/knowledge');
+    await page.goto(base + '/knowledge?section=graph');
     await page.getByText('知识库尚未启用。', { exact: false }).waitFor();
     assert(await page.getByRole('button', { name: '导入资料', exact: true }).isDisabled()); checks.push('模块未启用时显示说明并禁用导入');
     enabled = true; await page.getByRole('button', { name: '检测连接' }).click();
@@ -55,7 +55,7 @@ const output = '.runtime/knowledge-ui';
     await page.getByText('版本 2 · 1 个片段').waitFor(); checks.push('更新保留文件编号并递增版本');
     await page.getByRole('button', {name:'测试模型',exact:true}).click();
     await page.getByText('已实测连接',{exact:false}).waitFor();checks.push('模型配置与真实连接测试状态分开呈现（此处使用接口替身）');
-    await page.getByLabel('资料范围').selectOption(current.documentId);
+    await page.locator('.scope-toolbar').getByLabel('资料范围').selectOption(current.documentId);
     await page.waitForFunction(() => !document.querySelector('.scope-toolbar select').disabled);
     await page.getByLabel('图数据库实体查询').fill('点胶机');
     await page.getByRole('button',{name:'查找关联',exact:true}).click();
