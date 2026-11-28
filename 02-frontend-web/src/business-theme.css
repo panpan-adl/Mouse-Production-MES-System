@@ -33,6 +33,8 @@ body:has(.notion-workspace) .modal-card :focus-visible{outline:2px solid #b39872
 .notion-workspace .workspace-content :is(.bg-gradient-to-r,.bg-gradient-to-br){background:linear-gradient(110deg,#f1e9da,#faf7f0);color:#715b3d;border:1px solid #e5dccb;box-shadow:none}
 .notion-workspace .workspace-content :is(.bg-gradient-to-r,.bg-gradient-to-br) :is(h1,h2,h3,.text-white){color:#715b3d}
 .notion-workspace .workspace-content :is(.bg-gradient-to-r,.bg-gradient-to-br) [class*=text-blue-]{color:#9b876a}
+.notion-workspace .workspace-content :is(.bg-gradient-to-r,.bg-gradient-to-br) [class*="-100"]{color:#60462f;font-weight:500;line-height:1.7}
+.notion-workspace .workspace-content :is(.bg-gradient-to-r,.bg-gradient-to-br) [class*="-200"]{color:#806448;font-weight:600}
 .notion-workspace .mes-module-tabs{background:#f1ede5;border-color:#e5dfd4;border-radius:9px}
 .notion-workspace .mes-module-tabs button{color:#998b77}
 .notion-workspace .mes-module-tabs button.bg-blue-600{background:#fffdf8!important;color:#80633e;border-color:#e5d8c3;box-shadow:0 1px 4px #6652390b!important}

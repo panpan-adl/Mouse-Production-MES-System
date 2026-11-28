@@ -139,8 +139,8 @@ const completeDrafts=useFormDrafts({showFinishForm:{open:showFinishForm,fields:{
               <Wrench class="h-10 w-10" />
             </div>
             <div>
-              <h1 class="text-3xl font-bold">设备维护员工作台</h1>
-              <p class="mt-2 text-pink-100">欢迎回来，{{ currentUser?.realName }}！这里处理分配给你的维修任务。</p>
+              <h1 class="text-3xl font-bold">设备管理员工作台</h1>
+              <p class="mt-2 text-pink-100">欢迎回来，{{ currentUser?.realName }}！这里管理设备状态并处理分配的维修任务。</p>
               <p class="mt-1 text-sm text-pink-200">用户编码：{{ currentUser?.userCode }} | 角色：{{ currentUser?.roleName }}</p>
             </div>
           </div>

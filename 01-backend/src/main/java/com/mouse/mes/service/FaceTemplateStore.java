@@ -74,6 +74,15 @@ final class FaceTemplateStore {
                 model, keyId);
     }
 
+    boolean hasActiveCandidates(String model) {
+        Integer count = db.queryForObject("""
+                SELECT COUNT(*)
+                FROM mm_face_template f JOIN t_user u ON u.id=f.user_id
+                WHERE f.model_version=? AND f.key_id=? AND u.status=1 AND u.deleted=0
+                """, Integer.class, model, keyId);
+        return count != null && count > 0;
+    }
+
     byte[] embedding(String model, Candidate candidate) throws GeneralSecurityException {
         return cipher.decrypt(candidate.userId(), candidate.model(), candidate.template());
     }

@@ -58,6 +58,33 @@ if (-not (Test-LocalPort $BackendPort)) {
     Wait-LocalPort $BackendPort 60
     Save-OwnedProcess ($ProcessPrefix+'backend') $BackendPort
 }
+$faceConfig = Join-Path $backendDir 'config\application.properties'
+$faceEnabled = (Test-Path -LiteralPath $faceConfig) -and
+    ([IO.File]::ReadAllText($faceConfig) -match '(?m)^mes\.face\.enabled\s*=\s*true\s*$')
+if ($faceEnabled) {
+    $faceDir = Join-Path $ProjectRoot '09-face-inference'
+    $facePython = Join-Path $faceDir '.venv\Scripts\python.exe'
+    $faceModel = Join-Path $faceDir 'models\face_landmarker.task'
+    $expectedModelHash = '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff'
+    $modelReady = (Test-Path -LiteralPath $faceModel) -and
+        ((Get-FileHash -LiteralPath $faceModel -Algorithm SHA256).Hash.ToLowerInvariant() -eq $expectedModelHash)
+    $mediaPipeReady = $false
+    if (Test-Path -LiteralPath $facePython) {
+        $mediaPipeCheck = "import importlib.util,sys;sys.exit(not bool(importlib.util.find_spec('mediapipe')))"
+        & $facePython -c $mediaPipeCheck
+        $mediaPipeReady = $LASTEXITCODE -eq 0
+    }
+    if (-not $modelReady -or -not $mediaPipeReady) {
+        & (Join-Path $faceDir 'Setup-Windows.ps1')
+        if ($LASTEXITCODE -ne 0) { throw 'Face enrollment environment setup failed.' }
+    }
+    if (-not (Test-LocalPort 8091)) {
+        $faceLauncher = Join-Path $faceDir 'Start-FaceInference.ps1'
+        Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$faceLauncher`"") -WindowStyle Hidden -WorkingDirectory $faceDir -RedirectStandardOutput (Join-Path $LogRoot 'face.stdout.log') -RedirectStandardError (Join-Path $LogRoot 'face.stderr.log') | Out-Null
+        Wait-LocalPort 8091 60
+        Save-OwnedProcess 'face' 8091
+    }
+}
 $env:VITE_PROXY_TARGET = "http://127.0.0.1:$BackendPort"
 if (-not (Test-LocalPort $FrontendPort)) {
     Start-Process -FilePath $NodeExe -ArgumentList @("`"$vite`"", '--host', '127.0.0.1', '--port', "$FrontendPort", '--strictPort') -WindowStyle Hidden -WorkingDirectory $frontendDir -RedirectStandardOutput (Join-Path $LogRoot ($ProcessPrefix+'frontend.stdout.log')) -RedirectStandardError (Join-Path $LogRoot ($ProcessPrefix+'frontend.stderr.log')) | Out-Null

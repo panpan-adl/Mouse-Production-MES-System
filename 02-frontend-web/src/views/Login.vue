@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import FaceSuccessNotice from "@/components/FaceSuccessNotice.vue"
 import FaceCameraGuide from "@/components/FaceCameraGuide.vue"
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { captureFaceFrames } from '@/utils/faceCapture'
 import request, { RequestError } from '@/utils/request'
 import LoginParticleCloud from '@/components/LoginParticleCloud.vue'
@@ -9,9 +9,14 @@ import LoginPromo from '@/components/LoginPromo.vue'
 import { motionEnabled } from '@/stores/layout'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ArrowRight, Eye, EyeOff, LockKeyhole, UserRound, Factory, ScanFace, ShieldCheck } from 'lucide-vue-next'
+import { ArrowRight, Eye, EyeOff, LockKeyhole, UserRound, Factory, ScanFace, ShieldCheck, ClipboardList, PackageOpen, Wrench, ScanSearch, Warehouse } from 'lucide-vue-next'
 const auth=useAuthStore(),router=useRouter(),route=useRoute()
 const userCode=ref(''),password=ref(''),showPassword=ref(false),loading=ref(false),error=ref('')
+onMounted(() => {
+  userCode.value = ''
+  password.value = ''
+  showPassword.value = false
+})
 const demo=import.meta.env.VITE_DEMO_MODE==='1'
 const resetMode = ref(false)
 const credential = ref('')
@@ -165,6 +170,8 @@ async function login(){
     else if (/Network Error|status code 50[234]|ECONNREFUSED/i.test(message)) error.value = '暂时无法连接登录服务，请稍后重试'
     else if (/禁用|停用|联系管理员/.test(message)) error.value = message
     else error.value = '暂时无法登录，请稍后重试'
+    password.value = ''
+    showPassword.value = false
   } finally {
     loading.value = false
   }
@@ -176,6 +183,23 @@ async function login(){
       <div class="login-particle-stage" aria-hidden="true"><LoginParticleCloud :active="motionEnabled"/></div>
       <a href="/login" class="login-brand"><span class="login-brand-icon"><Factory :size="23" /></span><span>MOUSE MES<small>制造执行管理平台</small></span></a>
       <div class="story-copy"><div class="story-eyebrow"><span></span> YOUR EVERYDAY WORKSPACE</div><h1 class="story-art-title"><span class="title-line">让生产<span class="title-emphasis">井然有序</span>，</span><span class="title-line">让协作<span class="title-emphasis">轻松发生</span><span class="title-period">。</span></span></h1><p>从一份生产计划，到每一道工序的执行。<br/>连接人、设备与物料，构建有序、高效的生产现场。</p></div>
+      <section class="production-flow" aria-label="鼠标生产流程">
+        <div class="flow-heading"><span>PRODUCTION FLOW</span><strong>一只鼠标的制造旅程</strong><small>订单驱动 · 全程追溯</small></div>
+        <div class="flow-track">
+          <div class="flow-line" aria-hidden="true"><i></i></div>
+          <div v-for="(step,index) in [
+            {name:'订单',desc:'需求确认',icon:ClipboardList},
+            {name:'备料',desc:'齐套出库',icon:PackageOpen},
+            {name:'装配',desc:'工序执行',icon:Wrench},
+            {name:'质检',desc:'质量放行',icon:ScanSearch},
+            {name:'入库',desc:'成品交付',icon:Warehouse}
+          ]" :key="step.name" class="flow-step">
+            <span class="flow-index">0{{index+1}}</span>
+            <span class="flow-node"><component :is="step.icon" :size="19" /></span>
+            <strong>{{step.name}}</strong><small>{{step.desc}}</small>
+          </div>
+        </div>
+      </section>
       <LoginPromo :motion-enabled="motionEnabled" />
       <div class="login-workflow"><span>01 · 生产计划</span><span>02 · 工序执行</span><span>03 · 质量追溯</span></div>
       <div class="story-footer"><span>为每一次制造，建立可靠连接。</span><span>MOUSE / MES</span></div>
@@ -185,9 +209,9 @@ async function login(){
       <div class="login-card"><div class="login-greeting"><span class="login-status-light"></span> ENTER YOUR WORKSPACE</div><h2>欢迎回来</h2><p class="login-description">登录您的账号，开始今天的生产协作。</p>
         <p v-if="route.query.passwordChanged==='1'" role="status" class="text-sm text-green-700 bg-green-50 rounded-lg p-3 mb-4">密码已修改，请使用新密码重新登录。</p>
         <p v-if="resetNotice" role="status">{{ resetNotice }}</p>
-        <form v-if="!resetMode" @submit.prevent="login" class="login-fields">
-          <label for="login-user-code">员工工号</label><div class="login-input"><UserRound :size="18"/><input id="login-user-code" v-model="userCode" autocomplete="username" inputmode="numeric" maxlength="6" placeholder="请输入6位员工工号" required /></div>
-          <div class="password-label"><label for="login-password">登录密码</label><span>使用您的企业账号密码</span></div><div class="login-input"><LockKeyhole :size="18"/><input id="login-password" data-custom-password-toggle v-model="password" :type="showPassword?'text':'password'" autocomplete="current-password" placeholder="请输入登录密码" required /><button type="button" :aria-label="showPassword?'隐藏密码':'显示密码'" @click="showPassword=!showPassword"><EyeOff v-if="showPassword" :size="17"/><Eye v-else :size="17"/></button></div>
+        <form v-if="!resetMode" autocomplete="off" @submit.prevent="login" class="login-fields">
+          <label for="login-user-code">员工工号</label><div class="login-input"><UserRound :size="18"/><input id="login-user-code" v-model="userCode" autocomplete="off" inputmode="numeric" maxlength="6" placeholder="请输入6位员工工号" required /></div>
+          <div class="password-label"><label for="login-password">登录密码</label><span>使用您的企业账号密码</span></div><div class="login-input"><LockKeyhole :size="18"/><input id="login-password" data-custom-password-toggle v-model="password" :type="showPassword?'text':'password'" autocomplete="new-password" placeholder="请输入登录密码" required /><button type="button" :aria-label="showPassword?'隐藏密码':'显示密码'" @click="showPassword=!showPassword"><EyeOff v-if="showPassword" :size="17"/><Eye v-else :size="17"/></button></div>
           <p v-if="error" class="login-error" role="alert">{{error}}</p>
           <button class="login-submit" :disabled="loading" type="submit"><span>{{loading?'正在登录…':'登录工作台'}}</span><ArrowRight v-if="!loading" :size="18"/><span v-else class="login-spinner"></span></button>
         </form>
@@ -347,7 +371,12 @@ async function login(){
 .notion-login .story-copy .story-art-title{font-size:clamp(28px,3vw,48px);line-height:1.55}
 .notion-login .story-copy p{margin-top:12px}
 .notion-login .story-eyebrow{margin-bottom:12px}
+.production-flow{position:relative;width:100%;max-width:760px;margin-top:24px;padding:16px 18px 15px;border:1px solid #dcd4c5;border-radius:13px;background:linear-gradient(135deg,#fffdf8e8,#f3eee3e8);box-shadow:0 12px 36px #6351390b;backdrop-filter:blur(4px)}
+.flow-heading{display:flex;align-items:baseline;gap:10px;margin-bottom:15px}.flow-heading>span{font-size:8px;font-weight:700;letter-spacing:.2em;color:#b77945}.flow-heading strong{font-size:12px;color:#554839}.flow-heading small{margin-left:auto;font-size:9px;color:#9b8e7b}
+.flow-track{position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.flow-line{position:absolute;left:9%;right:9%;top:25px;height:1px;background:repeating-linear-gradient(90deg,#c7ad8b 0 7px,transparent 7px 12px)}.flow-line i{display:block;width:22%;height:2px;margin-top:-.5px;background:linear-gradient(90deg,transparent,#b77945,transparent);animation:flowPulse 3.2s ease-in-out infinite}
+.flow-step{position:relative;z-index:1;display:grid;justify-items:center;text-align:center;color:#685a48}.flow-index{position:absolute;top:0;right:calc(50% - 29px);font:600 7px/1 'Segoe UI',sans-serif;color:#bda98e}.flow-node{display:grid;place-items:center;width:50px;height:50px;border:1px solid #d8cab7;border-radius:15px;background:#fffdf9;color:#9a673e;box-shadow:0 5px 14px #63513910;transition:transform .2s,border-color .2s}.flow-step:hover .flow-node{transform:translateY(-3px);border-color:#b77945}.flow-step strong{margin-top:7px;font-size:11px}.flow-step small{margin-top:2px;font-size:8px;color:#9b8e7b}
+@keyframes flowPulse{0%{transform:translateX(0);opacity:.25}50%{opacity:1}100%{transform:translateX(355%);opacity:.25}}
 .notion-login .login-workflow{padding-top:0;margin:18px 0}
 .notion-login .story-footer{margin-top:auto}
-@media(max-width:760px){.notion-login{grid-template-columns:minmax(0,1fr)}.notion-login .story-copy{margin-top:24px}.notion-login .story-copy .story-art-title{font-size:clamp(25px,6.8vw,40px)}.notion-login .login-story{min-height:auto;padding-bottom:24px}}
+@media(max-width:760px){.notion-login{grid-template-columns:minmax(0,1fr)}.notion-login .story-copy{margin-top:24px}.notion-login .story-copy .story-art-title{font-size:clamp(25px,6.8vw,40px)}.notion-login .login-story{min-height:auto;padding-bottom:24px}.production-flow{padding:14px 10px}.flow-heading small{display:none}.flow-track{gap:2px}.flow-node{width:40px;height:40px;border-radius:12px}.flow-line{top:20px}.flow-step strong{font-size:10px}.flow-step small{font-size:7px}}
 </style>

@@ -16,7 +16,8 @@ if (!(Test-Path $python)) {
 if ($LASTEXITCODE) { throw 'Dependency installation failed. Retry setup after checking your network.' }
 & $python -m pip check
 if ($LASTEXITCODE) { throw 'Dependency check failed.' }
-& $python -c 'import cv2, waitress; from deepface import DeepFace; print("Face dependencies ready")'
+$importCheck = "import cv2, waitress; from deepface import DeepFace; print('Face dependencies ready')"
+& $python -c $importCheck
 if ($LASTEXITCODE) { throw 'Face dependency import failed.' }
 & $python (Join-Path $PSScriptRoot 'prepare_enrollment_model.py')
 if ($LASTEXITCODE) { throw 'Enrollment landmark model setup failed.' }
