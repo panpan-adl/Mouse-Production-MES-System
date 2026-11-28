@@ -125,6 +125,10 @@ public class FaceLoginService {
         }
     }
 
+    public boolean hasEnrolledFaces() {
+        return templates.hasActiveCandidates(model);
+    }
+
     public void verifyOperationPassword(long employeeId, String password) { requirePassword(employeeId, password); }
 
     private void requirePassword(long employeeId, String password) {

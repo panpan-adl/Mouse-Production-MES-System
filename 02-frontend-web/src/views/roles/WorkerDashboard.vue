@@ -259,7 +259,7 @@ const completeDrafts=useFormDrafts({showReportForm:{open:showReportForm,fields:{
 <template>
   <MainLayout>
     <div class="space-y-6">
-      <div class="rounded-2xl bg-gradient-to-r from-green-600 to-green-700 p-8 text-white">
+      <div class="worker-hero rounded-2xl p-8">
         <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div class="flex items-center">
             <div class="mr-6 flex h-20 w-20 items-center justify-center rounded-full bg-white/20">
@@ -267,11 +267,11 @@ const completeDrafts=useFormDrafts({showReportForm:{open:showReportForm,fields:{
             </div>
             <div>
               <h1 class="text-3xl font-bold">操作工工作台</h1>
-              <p class="mt-2 text-green-100">欢迎回来，{{ currentUser?.realName }}！这里只处理车间主任派发给你的生产任务、报工和设备故障申请。</p>
-              <p class="mt-1 text-sm text-green-200">用户编码：{{ currentUser?.userCode }} | 角色：{{ currentUser?.roleName }}</p>
+              <p class="worker-intro mt-2">欢迎回来，{{ currentUser?.realName }}！这里只处理车间主任派发给你的生产任务、报工和设备故障申请。</p>
+              <p class="worker-meta mt-1 text-sm">用户编码：{{ currentUser?.userCode }} | 角色：{{ currentUser?.roleName }}</p>
             </div>
           </div>
-          <button class="rounded-xl bg-white px-4 py-2 text-sm font-medium text-green-700 shadow-sm hover:bg-green-50" :disabled="loading" @click="loadAll">
+          <button class="rounded-xl bg-white px-4 py-2 text-sm font-medium text-[#6b5138] shadow-sm hover:bg-[#fff7ed]" :disabled="loading" @click="loadAll">
             <RefreshCw class="mr-2 inline h-4 w-4" :class="{ 'animate-spin': loading }" />
             刷新
           </button>
@@ -403,3 +403,21 @@ const completeDrafts=useFormDrafts({showReportForm:{open:showReportForm,fields:{
     </div>
   </MainLayout>
 </template>
+
+<style scoped>
+.worker-hero {
+  color: #4b3522;
+  background: linear-gradient(135deg, #f3e8d7 0%, #fbf7ef 58%, #f5ecdf 100%);
+  border: 1px solid #ead9bf;
+  box-shadow: 0 10px 28px rgb(107 81 56 / 8%);
+}
+.worker-intro {
+  color: #60462f;
+  font-weight: 500;
+  line-height: 1.7;
+}
+.worker-meta {
+  color: #806448;
+  font-weight: 600;
+}
+</style>

@@ -205,7 +205,7 @@ for(const item of allMenuItems.value){
 const roleMenus: Record<number, string[]> = {
   1: ['首页', '生产管理', '质量管理', '仓库管理', '设备管理', '考勤管理'],
   2: ['首页', '生产管理', '设备管理', '考勤管理'],
-  3: ['首页','仓库管理', '生产管理', '设备管理', '考勤管理'],
+  3: ['首页', '生产管理', '设备管理', '考勤管理'],
   4: ['首页', '质量管理', '考勤管理'],
   5: ['首页', '仓库管理', '采购管理', '考勤管理'],
   6: ['首页', '采购管理', '仓库管理', '考勤管理'],
@@ -219,7 +219,6 @@ const roleMenus: Record<number, string[]> = {
 const roleChildMenus: Record<number, Record<string, string[]>> = {
   3: {
     生产管理: ['生产工单', '生产任务', '设备状态管理','班组排班计划'],
-    采购管理: ['物料需求'],
     设备管理: ['设备状态管理'],
   },
   5: {
@@ -237,7 +236,7 @@ const roleChildMenus: Record<number, Record<string, string[]>> = {
 const roleMenuItems = computed(() => {
   const roleId = authStore.effectiveRoleId
   if (!roleId || !roleMenus[roleId]) return []
-  return allMenuItems.value.filter(item => roleId===9 || roleMenus[roleId].includes(item.name) || ['业务总览','智能与提醒','系统管理'].includes(item.name) || (item.name==='采购管理'&&[1,2,3].includes(roleId)) || (item.name==='生产管理'&&[1,2,3,4].includes(roleId)))
+  return allMenuItems.value.filter(item => roleId===9 || roleMenus[roleId].includes(item.name) || ['业务总览','智能与提醒','系统管理'].includes(item.name) || (item.name==='采购管理'&&[1,2].includes(roleId)) || (item.name==='生产管理'&&[1,2,3,4].includes(roleId)))
 })
 
 const menuItems=computed(()=>roleMenuItems.value.map(item=>{

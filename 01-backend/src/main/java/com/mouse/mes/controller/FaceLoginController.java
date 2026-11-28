@@ -38,6 +38,9 @@ public class FaceLoginController {
     @PostMapping("/api/auth/face/login")
     public JsonResult<LoginResponse> login(@RequestBody Capture input, HttpServletRequest request) {
         try {
+            if (!faces.hasEnrolledFaces()) {
+                return JsonResult.error(400, "系统中尚未录入可用人脸，请先使用密码登录并在个人中心完成人脸录入");
+            }
             var match = faces.identify(input.challenge(), input.frames());
             if (match.isEmpty()) {
                 return JsonResult.error(400, "人脸未匹配，请重试或使用密码");
