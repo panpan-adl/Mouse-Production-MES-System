@@ -222,6 +222,14 @@ def select_face(detected, width, height):
 def extract(frame, version=MODEL_VERSION, enrollment=False, photo=False):
     image = cv2.imdecode(np.frombuffer(base64.b64decode(frame, validate=True), dtype=np.uint8),
                          cv2.IMREAD_COLOR)
+    photo_bounds = None
+    if photo and image is not None:
+        ph, pw = image.shape[:2]
+        if pw > 640 or ph > 480 or min(pw, ph) < 64:
+            raise CaptureRejected("照片尺寸不合适，请上传清晰的面部特写照。")
+        left, top = (640-pw)//2, (480-ph)//2
+        photo_bounds = (left, top, left+pw, top+ph)
+        image = cv2.copyMakeBorder(image, top, 480-ph-top, left, 640-pw-left, cv2.BORDER_CONSTANT, value=(255,255,255))
     if image is None or image.shape[:2] != (480, 640):
         raise ValueError("Unexpected frame")
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -253,6 +261,13 @@ def extract(frame, version=MODEL_VERSION, enrollment=False, photo=False):
     if len(visible) != 1:
         raise CaptureRejected("扫描区域内检测到多张人脸，请仅保留本人并重新采集。")
     row = visible[0]
+    if photo_bounds is not None:
+        from photo_completeness import check_bounds
+        points = row[4:14].reshape(5,2)
+        reason = check_bounds(row[:4], points, photo_bounds)
+        diagnostic("photo_boundary_check", passed=reason is None, bounds=list(photo_bounds), checkType="geometry_not_occlusion")
+        if reason:
+            raise CaptureRejected(reason)
     from face_geometry import check_face_geometry
     geometry_reason = check_face_geometry(row, image.shape[1], image.shape[0])
     if geometry_reason and not photo:
@@ -283,7 +298,7 @@ def extract(frame, version=MODEL_VERSION, enrollment=False, photo=False):
     if enrollment:
         from enrollment_quality import check_enrollment, EnrollmentRejected
         try:
-            metrics = check_enrollment(image, row)
+            metrics = check_enrollment(image, row, photo_bounds=photo_bounds)
             diagnostic("enrollment_quality", **metrics)
         except EnrollmentRejected as error:
             diagnostic("enrollment_quality_rejected", reason=str(error))

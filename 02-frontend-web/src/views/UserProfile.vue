@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import FacePhotoEnrollment from "@/components/FacePhotoEnrollment.vue"
-import FaceSuccessNotice from "@/components/FaceSuccessNotice.vue"
+
 import FaceCameraGuide from "@/components/FaceCameraGuide.vue"
 import { onBeforeUnmount as releaseOnUnmount, nextTick as renderCamera } from "vue"
 import { captureFaceFrames } from "@/utils/faceCapture"
@@ -44,7 +44,7 @@ function clearFaceFeedback() { faceStatus.value='';faceError.value=false }
 function reportFaceError(message:string) { faceError.value=true;faceStatus.value=message.includes('密码不正确')||message.includes('验证当前账号密码')?'当前密码不正确，请重新输入':message }
 const faceStatus = ref('')
 const faceError = ref(false)
-const faceSaved = ref(false)
+
 const faceBinding = ref<{ enrolledAt: string | null; requiresUpgrade?: boolean; enrollmentChecks?: boolean; enrollmentSource?: string }>()
 const faceUnavailable = ref(false)
 const faceSetupExpanded = ref(false)
@@ -71,8 +71,7 @@ function toggleFaceSetup() {
   if (faceBinding.value?.enrolledAt || faceBinding.value?.requiresUpgrade) { requestFaceRemoval(); return }
   void openFaceWizard()
 }
-function faceSourceLabel(source?: string) { return source === 'PHOTO' ? '上传照片' : source === 'CAMERA' ? '摄像头录入' : '历史录入（方式未记录）' }
-async function photoSaved() { facePassword.value = '';faceWizard.value?.close();faceSaved.value=true; await loadFaceBinding() }
+async function photoSaved() { facePassword.value = '';faceWizard.value?.close(); await loadFaceBinding() }
 
 const faceRemoveDialog = ref<HTMLDialogElement>()
 const faceRemoveError = ref('')
@@ -118,6 +117,8 @@ let faceCaptureId = 0
 const faceVideo = ref<HTMLVideoElement>()
 const facePreview = ref(false)
 const faceAcquiring = ref(false)
+const faceResult=ref('')
+const faceSnapshot=ref('')
 const faceDialog = ref<HTMLDialogElement>()
 const faceDialogOpen = ref(false)
 let faceStream: MediaStream | undefined
@@ -175,6 +176,7 @@ async function manageFace(remove: boolean) {
   const captureId = ++faceCaptureId
   try {
     faceError.value = false
+    faceResult.value='';faceSnapshot.value=''
     faceStatus.value = remove ? '正在解绑…' : '正在检查人脸录入服务…'
     if (remove) {
       await request.post('/account/face/remove', { password: facePassword.value })
@@ -214,15 +216,21 @@ async function manageFace(remove: boolean) {
       faceAcquiring.value = true
       const frames = await captureFaceFrames(faceVideo.value!, () => captureId !== faceCaptureId)
       if (captureId !== faceCaptureId) return
+      faceSnapshot.value='data:image/jpeg;base64,'+frames[frames.length-1]
+      faceVideo.value?.pause()
       faceAcquiring.value = false
       faceStatus.value = '采集完成，正在验证并保存，请等待…'
       await request.put('/account/face', { password: facePassword.value, challenge, frames })
     }
     if (!remove && captureId === faceCaptureId) {
+      faceResult.value='success';faceStatus.value='录入成功'
+      faceStream?.getTracks().forEach(track=>track.stop());faceStream=undefined
+      await new Promise(resolve=>setTimeout(resolve,1000))
+      if(captureId!==faceCaptureId)return
       stopFaceCamera()
       faceWizard.value?.close()
       facePassword.value=''
-      faceSaved.value = true
+
     }
     await loadFaceBinding()
     facePassword.value = ''
@@ -234,6 +242,8 @@ async function manageFace(remove: boolean) {
       faceUnavailable.value = true
       stopFaceCamera()
     }
+    faceResult.value='failure'
+    faceStream?.getTracks().forEach(track=>track.stop());faceStream=undefined
     const detail = faceOperationError(cause)
     faceStatus.value = detail.includes('密码不正确') || detail.includes('验证当前账号密码') ? '当前密码不正确，请重新输入' : (remove ? '解绑未完成：' : '录入未完成：') + detail
   } finally {
@@ -261,10 +271,7 @@ async function manageFace(remove: boolean) {
  <div class="setting-row"><div><h2>异常登录提醒</h2><p>登录失败或IP变化时通知我</p></div><button class="protection-toggle" role="switch" aria-label="异常登录提醒" :aria-checked="security.loginProtection" :disabled="busy||loading" @click="toggleProtection"><span /></button></div>
  <form v-if="faceEnabled" class="inline-form profile-form face-settings" @submit.prevent="manageFace(false)">
    <header class="face-settings-heading"><div class="face-settings-title"><div><h2>人脸识别验证登录</h2></div></div><button type="button" class="face-toggle" role="switch" :aria-checked="faceSwitchOn" aria-label="人脸识别验证登录" :disabled="busy || faceDialogOpen || !faceBinding" @click="toggleFaceSetup"><span /></button></header>
-   <p v-if="faceBinding?.enrolledAt" class="face-binding-summary">最近录入：{{faceSourceLabel(faceBinding.enrollmentSource)}} · {{faceBinding.enrolledAt}} <button type="button" class="text-action" :disabled="busy" @click="openFaceWizard">更新</button></p>
-   <FaceSuccessNotice v-if="faceSaved" title="人脸录入成功" @done="faceSaved = false">
-     <p>已开通人脸验证登录</p>
-   </FaceSuccessNotice>
+   <p v-if="faceBinding?.enrolledAt" class="face-binding-summary">最近一次于 {{faceBinding.enrolledAt}} {{faceBinding.enrollmentSource === 'PHOTO' ? '通过上传照片录入' : faceBinding.enrollmentSource === 'CAMERA' ? '通过摄像头录入' : '录入（方式未记录）'}}</p>
 
    <Teleport to="body"><dialog ref="faceWizard" class="face-enrollment-dialog face-wizard" @cancel.prevent="cancelFaceWizard">
 <h2>{{faceWizardStep===1?'验证当前密码':'选择录入方式'}}</h2>
@@ -291,10 +298,10 @@ async function manageFace(remove: boolean) {
      <dialog ref="faceDialog" class="face-enrollment-dialog" aria-labelledby="face-enrollment-title"
        @cancel.prevent="closeFaceEnrollment">
        <h2 id="face-enrollment-title">录入人脸</h2>
-       <FaceCameraGuide v-if="facePreview" :active="faceAcquiring" :caption="faceError ? '本次采集已结束，请调整后点击重新采集' : faceAcquiring ? '请正对镜头，保持自然表情' : '采集已结束，正在检查，请稍候'">
+       <FaceCameraGuide v-if="facePreview" :active="faceAcquiring" :result="faceResult" :snapshot="faceSnapshot" :caption="faceResult==='success' ? '录入成功' : faceError ? '录入失败' : faceAcquiring ? '请正对镜头，保持自然表情' : '采集已结束，正在检查，请稍候'">
          <video ref="faceVideo" autoplay muted playsinline aria-label="摄像头预览" />
        </FaceCameraGuide>
-       <p v-if="faceStatus" :role="faceError ? 'alert' : 'status'"
+       <p v-if="faceStatus && faceResult !== 'success' && (faceError || !facePreview)" :role="faceError ? 'alert' : 'status'"
          :class="{ 'face-enrollment-error': faceError }">{{ faceStatus }}</p>
        <div class="face-enrollment-actions">
          <button type="button" autofocus @click="closeFaceEnrollment">关闭录入</button>
@@ -437,4 +444,15 @@ async function manageFace(remove: boolean) {
 .face-binding-summary { margin-left:168px;font-size:13px;color:#827e74; }
 .face-binding-summary .text-action { margin-left:12px; }
 @media(max-width:600px){.face-binding-summary{margin-left:0}}
+/* Keep face metadata in the same row as its label and switch. */
+.security-card .face-settings { position:relative;display:grid;grid-template-columns:150px minmax(0,1fr) 88px;column-gap:18px;row-gap:0;align-items:center; }
+.security-card .face-settings-heading { display:contents; }
+.security-card .face-settings-title { grid-column:1;grid-row:1;min-width:0; }
+.security-card .face-settings-heading .face-toggle { grid-column:3;grid-row:1;align-self:center; }
+.security-card .face-settings .face-binding-summary { grid-column:2;grid-row:1;margin:0;line-height:1.7; }
+.security-card .face-settings .face-binding-summary .text-action { margin-left:10px; }
+@media(max-width:600px){.security-card .face-settings{grid-template-columns:100px minmax(0,1fr) 72px;column-gap:10px}.security-card .face-settings .face-binding-summary{font-size:12px}}
+
+.face-enrollment-dialog[aria-labelledby=face-enrollment-title] > p { text-align:center;font-size:16px;line-height:1.7;margin:12px auto;max-width:90%; }
+.face-enrollment-dialog[aria-labelledby=face-enrollment-title] { width:min(680px,calc(100vw - 32px));max-width:680px; }
 </style>

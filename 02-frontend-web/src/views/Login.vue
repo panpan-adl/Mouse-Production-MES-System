@@ -57,6 +57,8 @@ const faceDialog = ref<HTMLDialogElement>()
 const faceStatus = ref('')
 const faceAcquiring = ref(false)
 const faceFailure = ref('')
+const faceResult = ref('')
+const faceSnapshot = ref('')
 let stream: MediaStream | undefined
 let faceAttempt: AbortController | undefined
 
@@ -78,6 +80,8 @@ async function faceLogin() {
   if (loading.value) return
   loading.value = true
   error.value = ''
+  closeCamera()
+  faceResult.value='';faceSnapshot.value=''
   faceFailure.value = ''
   faceStatus.value = '正在准备人脸登录…'
   const attempt = new AbortController()
@@ -107,20 +111,28 @@ async function faceLogin() {
     faceAcquiring.value = true
     const frames = await captureFaceFrames(video, () => attempt.signal.aborted)
     if (attempt.signal.aborted) return
+    faceSnapshot.value='data:image/jpeg;base64,'+frames[frames.length-1]
+    video.pause()
     faceAcquiring.value = false
     faceStatus.value = '正在验证人脸…'
     await auth.loginWithFace(challenge, frames, attempt.signal)
     if (attempt.signal.aborted) return
+    faceResult.value='success';faceStatus.value='验证成功'
+    stream?.getTracks().forEach(track=>track.stop());stream=undefined
+    await new Promise(resolve=>setTimeout(resolve,1000))
+    if(attempt.signal.aborted)return
     faceDialog.value?.close()
     faceVerified.value = true
   } catch (cause) {
     if (attempt.signal.aborted) return
+    faceResult.value='failure'
     const message = loginErrorMessage(cause, 'face')
     if (faceDialog.value?.open) faceFailure.value = message
     else error.value = message
   } finally {
     faceAcquiring.value = false
-    closeCamera()
+    if(!faceFailure.value)closeCamera()
+    else {stream?.getTracks().forEach(track=>track.stop());stream=undefined}
     faceAttempt = undefined
     loading.value = false
   }
@@ -214,20 +226,20 @@ async function login(){
           <dialog ref="faceDialog" class="face-login-dialog" aria-labelledby="face-login-title"
             @cancel.prevent="closeFaceDialog">
             <h2 id="face-login-title">人脸登录</h2>
-            <FaceCameraGuide v-if="cameraOpen" :active="faceAcquiring" :caption="faceAcquiring ? '请正对镜头，正在采集' : '采集已结束，正在验证'">
+            <FaceCameraGuide v-if="cameraOpen" :active="faceAcquiring" :result="faceResult" :snapshot="faceSnapshot" :caption="faceResult==='success' ? '验证成功' : faceResult==='failure' ? '验证失败' : faceAcquiring ? '请正对镜头，正在采集' : '采集已结束，正在验证'">
               <video ref="camera" autoplay muted playsinline aria-label="摄像头预览" />
             </FaceCameraGuide>
             <p v-if="faceFailure" class="face-login-error" role="alert">{{ faceFailure }}</p>
-            <p v-else role="status">{{ faceStatus }}</p>
+            <p v-else-if="!cameraOpen && faceResult !== 'success'" role="status">{{ faceStatus }}</p>
             <div class="face-login-actions">
               <button type="button" autofocus @click="closeFaceDialog">关闭</button>
               <button v-if="faceFailure" type="button" :disabled="loading" @click="faceLogin">重新采集</button>
             </div>
           </dialog>
         </Teleport>
-        <FaceSuccessNotice v-if="faceVerified" title="人脸验证通过" @done="router.replace(auth.redirectPath)">
-          <p>{{ auth.currentUser?.realName }} · 工号 {{ auth.currentUser?.userCode }}</p>
-          <p>三秒后进入工作台</p>
+        <FaceSuccessNotice v-if="faceVerified" entering title="正在进入系统…" :identity-name="auth.currentUser?.realName" :identity-code="auth.currentUser?.userCode" @done="router.replace(auth.redirectPath)">
+
+
         </FaceSuccessNotice>
         <p class="login-help"><ShieldCheck :size="14"/>账号由管理员统一分配，如需帮助请联系管理员。</p>
       </div>
@@ -338,6 +350,8 @@ async function login(){
 @media(min-width:761px) and (max-width:1100px){.story-copy .story-art-title{font-size:clamp(28px,3.6vw,40px)}}
 @media(max-width:1000px){.login-story{padding:32px 7%}.login-access{padding:32px 8%}.story-copy h1{font-size:31px}.story-copy{margin-top:65px}.login-workflow{gap:6px}.login-workflow span{padding:8px;font-size:9px}}
 @media(max-width:760px){.login-page{grid-template-columns:1fr}.login-story{min-height:430px;padding:24px;border-right:0;border-bottom:1px solid #e7e3da}.story-copy{margin-top:26px}.story-copy h1{font-size:27px}.story-copy p{font-size:11px;margin-top:12px}.story-eyebrow{font-size:8px;margin-bottom:12px}.story-footer{display:none}.login-workflow{padding-top:110px;margin-bottom:0;gap:7px}.login-access{padding:24px;min-height:560px}.login-card{padding:30px 0}.login-card h2{font-size:27px}.login-fields{margin-top:26px}.login-access-footer{font-size:8px}.login-motion-control{margin-bottom:20px}}
+
+.face-login-dialog > p { text-align:center;font-size:16px;line-height:1.7;margin:12px auto;max-width:90%; }
 </style>
 <style scoped>
 /* The film takes the place of the former empty particle stage. */
@@ -350,4 +364,6 @@ async function login(){
 .notion-login .login-workflow{padding-top:0;margin:18px 0}
 .notion-login .story-footer{margin-top:auto}
 @media(max-width:760px){.notion-login{grid-template-columns:minmax(0,1fr)}.notion-login .story-copy{margin-top:24px}.notion-login .story-copy .story-art-title{font-size:clamp(25px,6.8vw,40px)}.notion-login .login-story{min-height:auto;padding-bottom:24px}}
+
+.face-login-dialog > p { text-align:center;font-size:16px;line-height:1.7;margin:12px auto;max-width:90%; }
 </style>

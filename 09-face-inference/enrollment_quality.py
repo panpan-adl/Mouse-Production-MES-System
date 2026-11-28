@@ -25,7 +25,7 @@ def evaluate_metrics(yaw, pitch, roll, jaw_open, eye_squint_left, eye_squint_rig
         raise EnrollmentRejected('请放松眼部，避免用力挤眼后重新采集。')
 
 
-def check_enrollment(image, face_row):
+def check_enrollment(image, face_row, photo_bounds=None):
     global _landmarker
     model = Path(__file__).with_name('models') / 'face_landmarker.task'
     if _landmarker is None:
@@ -45,6 +45,15 @@ def check_enrollment(image, face_row):
                                          data=cv2.cvtColor(image, cv2.COLOR_BGR2RGB)))
     if len(result.face_landmarks) != 1 or not result.face_blendshapes or not result.facial_transformation_matrixes:
         raise EnrollmentRejected('请将完整面部放在扫描区域中央，保持自然表情。')
+    if photo_bounds is not None:
+        from photo_completeness import check_bounds
+        # Predicted geometry only: never claim these points establish visibility.
+        mesh = result.face_landmarks[0]
+        important = np.array([(mesh[i].x*image.shape[1], mesh[i].y*image.shape[0])
+                              for i in (10,152,234,454,61,291,13,14)])
+        reason = check_bounds(face_row[:4], important, photo_bounds)
+        if reason:
+            raise EnrollmentRejected(reason)
     # Require dense landmarks to belong to the same YuNet detection.
     nose = result.face_landmarks[0][1]
     x, y, w, h = face_row[:4]
