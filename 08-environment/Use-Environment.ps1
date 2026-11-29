@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $script:ProjectRoot = Split-Path $PSScriptRoot -Parent
 $script:RuntimeRoot = Join-Path $ProjectRoot '.runtime'
 $script:LogRoot = Join-Path $RuntimeRoot 'logs'
@@ -13,7 +13,6 @@ New-Item -ItemType Directory -Path $taskTemp -Force | Out-Null
 $env:TEMP = $taskTemp
 $env:TMP = $taskTemp
 $env:npm_config_cache = Join-Path $RuntimeRoot 'npm-cache'
-$env:JAVA_TOOL_OPTIONS = "-Djava.io.tmpdir=`"$taskTemp`" -Dpdfbox.fontcache=`"$taskTemp`""
 if (-not $env:SPRING_DATASOURCE_PASSWORD -and $LocalConfig.databasePassword) {
     $env:SPRING_DATASOURCE_PASSWORD = [string]$LocalConfig.databasePassword
 }

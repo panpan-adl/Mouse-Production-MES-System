@@ -61,7 +61,7 @@ class UnifiedKnowledgeIntegrationTest {
         var factory=new ProxyFactory(service);factory.setProxyTargetClass(true);factory.addAdvice(new TransactionInterceptor(tx,new AnnotationTransactionAttributeSource()));
         var knowledge=(KnowledgeService)factory.getProxy();
         var files=new RagFileService(db,tx,new RagParser(),client,json,schema,storage.toString());
-        ReflectionTestUtils.setField(files,"knowledge",new RagKnowledgeBridge(knowledge,repository));
+        files.setGraphBridge(new KnowledgeGraphBridge(knowledge,repository,index));
         try {
             assertEquals("READY",files.upload(owner,id1,1,"工艺","a.txt","点胶工序使用点胶机。".getBytes(StandardCharsets.UTF_8)).get("status"));
             assertEquals("READY",files.upload(owner,id2,1,"点检","b.txt","点胶机负责人是张师傅。".getBytes(StandardCharsets.UTF_8)).get("status"));
@@ -86,11 +86,11 @@ class UnifiedKnowledgeIntegrationTest {
             assertTrue(knowledge.visualize(owner).facts().stream().anyMatch(f->f.target().equals("李师傅")));
             assertFalse(knowledge.visualize(owner).facts().stream().anyMatch(f->f.target().equals("张师傅")));
             // Offline cleanup cannot restore a deleted file, vector or graph permission.
-            settings.setNeo4jUrl("http://127.0.0.1:9");assertEquals(true,files.delete(owner,id2,3).get("cleanupPending"));
+            settings.setNeo4jUrl("http://127.0.0.1:9");assertEquals(true,files.delete(owner,id2,3).get("graphCleanupPending"));
             assertThrows(SecurityException.class,()->files.download(owner,id2));
             assertFalse(repository.list(owner).stream().anyMatch(d->d.documentId().equals(id2)));
             assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM rag_authorized_vector WHERE owner=? AND document_id=?",Integer.class,owner,id2));
-            settings.setNeo4jUrl(graphUrl);assertEquals(false,files.retry(owner,id2,3).get("cleanupPending"));
+            settings.setNeo4jUrl(graphUrl);assertEquals(false,files.retry(owner,id2,3).get("graphCleanupPending"));
             assertEquals("READY",files.upload(owner,id2,4,"重建","b.txt","点胶机负责人是李师傅。".getBytes(StandardCharsets.UTF_8)).get("status"));
             assertThrows(IllegalArgumentException.class,()->files.delete(owner,id2,3));
             assertTrue(repository.list(owner).stream().anyMatch(d->d.documentId().equals(id2)&&d.version()==4));
