@@ -140,7 +140,7 @@ async function submitReport() {
       remark: reportForm.remark.trim(),
     })
     completeDrafts();showReportForm.value=false
-    message.value = updatedTask.taskStatus === 3 ? '报工完成，任务已转入待质检' : '报工已提交'
+    message.value = updatedTask.taskStatus === 3 ? '已完成物料核算和报工，任务已转入待质检' : '已完成物料核算并提交报工'
     await loadAll()
   } catch (error) {
     message.value = getErrorMessage(error)
@@ -376,6 +376,7 @@ const completeDrafts=useFormDrafts({showReportForm:{open:showReportForm,fields:{
           <div><span class="text-gray-400">任务数量：</span>{{ selectedTask.quantity || 0 }}</div>
           <div><span class="text-gray-400">当前状态：</span>{{ statusText[selectedTask.taskStatus ?? 0] }}</div>
         </div>
+        <p class="mb-3 text-sm text-gray-500">提交时按本次完成数量自动补领所需物料，已领物料不会重复领取。库存不足时会提示缺料，报工和领料均不保存。</p>
         <label class="field-label">本次完成数量<input v-model.number="reportForm.reportQuantity" type="number" min="1" class="input mt-1" /></label>
         <label class="field-label mt-4">生产说明<textarea v-model="reportForm.remark" class="input mt-1 h-24" placeholder="填写本次生产执行情况"></textarea></label>
         <div class="mt-6 flex justify-end gap-3"><button type="button" class="btn-secondary" @click="showReportForm = false">取消</button><button class="btn-primary" :disabled="saving">{{ saving ? '提交中...' : '提交报工' }}</button></div>

@@ -28,3 +28,4 @@ npm_cache/
 /09-face-inference/local-data/
 
 /09-face-inference/models/*.task
+/09-face-inference/.models/

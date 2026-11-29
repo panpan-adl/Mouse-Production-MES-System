@@ -1,4 +1,4 @@
-﻿/*
+/*
  Mouse MES 演示数据库初始化脚本
  MySQL 8.3
  说明：保留现有表字段结构，执行时删除并重建项目表，然后写入整洁的演示数据。
@@ -263,14 +263,14 @@ DROP TABLE IF EXISTS `t_lot`;
 CREATE TABLE `t_lot`  (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '批次ID',
   `material_id` bigint NOT NULL COMMENT '物料ID',
-  `lot_no` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '批次号',
+  `lot_no` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '批次号',
   `production_date` datetime NULL DEFAULT NULL COMMENT '生产日期',
   `expire_date` datetime NULL DEFAULT NULL COMMENT '过期日期',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `is_deleted` tinyint NOT NULL DEFAULT 0 COMMENT '逻辑删除',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `lot_no`(`lot_no` ASC) USING BTREE
+  UNIQUE INDEX `uq_lot_material_no`(`material_id` ASC, `lot_no` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '批次表' ROW_FORMAT = Dynamic;
 
 -- ----------------------------

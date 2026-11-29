@@ -47,12 +47,58 @@ public class FoundationService {
         return resource;
     }
     public List<Map<String,Object>> list(String key) {
+        if(key.equals("bom-versions"))return bomVersions();
         if(key.equals("users")) return db.queryForList("SELECT id,real_name AS name,user_code FROM t_user WHERE deleted=0 AND status<>0");
         if(key.equals("departments"))return db.queryForList("SELECT id,dept_name name FROM t_department WHERE status=1");
         if(key.equals("roles"))return db.queryForList("SELECT id,role_name name FROM t_role");
         if(key.equals("check-records"))return db.queryForList("SELECT r.id,r.plan_id,r.checked_at,r.actual_value,r.result,r.remark,r.maintenance_id,m.maintenance_no FROM mm_check_record r LEFT JOIN t_maintenance m ON m.id=r.maintenance_id ORDER BY r.id DESC");
         Resource r=definition(key);
         return db.queryForList("SELECT id,"+String.join(",",r.fields().stream().map(Field::name).toList())+" FROM "+r.table()+" WHERE "+r.where()+" ORDER BY id DESC");
+    }
+    public List<Map<String,Object>> bomVersions(){
+        return db.queryForList("""
+                SELECT b.*,p.product_name,
+                       CASE WHEN EXISTS (SELECT 1 FROM mm_bom_line l WHERE l.bom_id=b.id)
+                                  OR m.material_type=1 OR m.sourcing_mode IN ('BUY','BOTH')
+                            THEN 0 ELSE 1 END AS requires_components
+                FROM mm_bom b
+                LEFT JOIN t_product p ON p.id=b.product_id
+                LEFT JOIN t_material m ON m.id=b.root_material_id
+                ORDER BY b.id DESC
+                """);
+    }
+    @Transactional
+    public Map<String,Object> ensureBomVersion(long productId,long actor){
+        fulfillment.lock();
+        var versions=bomVersions().stream().filter(b->number(b.get("product_id"))==productId).toList();
+        if(!versions.isEmpty())return versions.get(0);
+        var product=get("products",productId);
+        var roots=db.queryForList("SELECT material_id FROM mm_product_material WHERE product_id=?",Long.class,productId);
+        fail(roots.size()!=1,"请先为 "+product.get("product_name")+" 绑定成品物料，系统会据此建立 BOM 版本");
+        String name=String.valueOf(product.get("product_name"))+"物料清单";
+        return save("bom-versions",null,Map.of(
+                "name",name.substring(0,Math.min(100,name.length())),
+                "product_id",productId,"root_material_id",roots.get(0),"version","1.0"),actor);
+    }
+    public record InitialBomComponent(Long materialId, BigDecimal quantity) {}
+
+    @Transactional
+    public Map<String,Object> saveInitialBomComponents(long bomId,List<InitialBomComponent> components,long actor) {
+        fulfillment.lock();
+        var bom=get("bom-versions",bomId);
+        fail(number(bom.get("requires_components"))!=1,"此版本已有可用物料，请刷新工单或在「BOM组成」维护");
+        fail(components==null||components.isEmpty(),"请至少录入一项物料");
+        var included=new HashSet<Long>();
+        for(var component:components){
+            fail(component==null||component.materialId()==null||component.quantity()==null,"请选择物料并填写单台用量");
+            var quantity=component.quantity().stripTrailingZeros();
+            fail(quantity.signum()<=0||quantity.scale()>4||quantity.compareTo(new BigDecimal("10000000000"))>=0,"单台用量必须大于零，且最多保留 4 位小数、10 位整数");
+            fail(!included.add(component.materialId()),"同一物料只能录入一行，请合并单台用量");
+            save("bom-lines",null,Map.of("bom_id",bomId,"parent_material_id",bom.get("root_material_id"),
+                    "material_id",component.materialId(),"quantity",quantity),actor);
+        }
+        expand(bomId,BigDecimal.ONE);
+        return get("bom-versions",bomId);
     }
     private boolean isGeneratedCode(String key,Field f){return !Set.of("code-rules","parameters","menus","jobs").contains(key)&&f.ref()==null&&(f.name().equals("code")||f.name().endsWith("_code"));}
     private String generatedCode(String key){
@@ -229,6 +275,7 @@ public class FoundationService {
     public List<Map<String,Object>> expand(long bomId,BigDecimal amount) {
         fail(amount.signum()<=0,"生产数量必须为正数");Map<String,Object> bom=get("bom-versions",bomId);
         List<Map<String,Object>> lines=db.queryForList("SELECT * FROM mm_bom_line WHERE bom_id=?",bomId);checkCycles(lines);
+        fail(lines.isEmpty()&&number(bom.get("requires_components"))==1,"BOM 版本已建立，请在「BOM组成」录入实际物料和单台用量");
         Set<Long> connected=new HashSet<>();Deque<Long> nodes=new ArrayDeque<>();nodes.add(number(bom.get("root_material_id")));while(!nodes.isEmpty()){long node=nodes.removeFirst();if(!connected.add(node))continue;for(var l:lines)if(number(l.get("parent_material_id"))==node)nodes.add(number(l.get("material_id")));}
         Set<Long> reached=new HashSet<>();Map<Long,BigDecimal> leaves=new LinkedHashMap<>();
         expandNode(number(bom.get("root_material_id")),amount,lines,leaves,reached);
@@ -287,12 +334,14 @@ public class FoundationService {
         long planId=number(v.get("plan_id"));Map<String,Object> plan=db.queryForMap("SELECT * FROM t_production_plan WHERE id=? FOR UPDATE",planId);
         fail(count("SELECT COUNT(*) FROM mm_work_order WHERE plan_id=?",planId)>0,"此计划已有制造工单");
         fail(count("SELECT COUNT(*) FROM t_production_task WHERE plan_id=?",planId)>0,"计划已有旧任务，请另建计划，不能重复下发");
-        Map<String,Object> bom=get("bom-versions",number(v.get("bom_id"))),route=get("routes",number(v.get("route_id")));
+        Map<String,Object> bom=get("bom-versions",number(v.get("bom_id")));
+        Map<String,Object> route=!text(v.get("route_id")).isBlank()&&number(v.get("route_id"))>0?get("routes",number(v.get("route_id"))):singleTaskRoute(number(plan.get("product_id")));
         fail(number(bom.get("product_id"))!=number(plan.get("product_id"))||number(route.get("product_id"))!=number(plan.get("product_id")),"产品、BOM与路线不一致");
         List<Map<String,Object>> flat=expand(number(bom.get("id")),BigDecimal.ONE);
-        List<Map<String,Object>> operations=db.queryForList("SELECT * FROM mm_operation WHERE route_id=? ORDER BY sequence_no",route.get("id"));fail(operations.isEmpty(),"路线没有工序");
+        List<Map<String,Object>> operations=db.queryForList("SELECT * FROM mm_operation WHERE route_id=? ORDER BY sequence_no",route.get("id"));
+        if(operations.isEmpty()) operations=singleTaskOperations(number(route.get("id")));
         fail(number(plan.get("plan_quantity"))<=0 || number(plan.get("plan_status"))>=2,"计划数量或状态不允许下发");
-        long owner=number(v.get("owner_id"));assignableStaff.require(owner,3);get("users",owner);long scheduleId=number(v.get("schedule_id"));
+        long owner=number(v.get("owner_id"));assignableStaff.require(owner,3);get("users",owner);long scheduleId=text(v.get("schedule_id")).isBlank()?0:number(v.get("schedule_id"));
         if(scheduleId>0){Map<String,Object> schedule=get("schedules",scheduleId);fail(count("SELECT COUNT(*) FROM mm_member WHERE team_id=? AND user_id=?",schedule.get("team_id"),owner)==0,"负责人不属于排班班组");}
         Map<String,Object> data=new LinkedHashMap<>();data.put("code",mesRules.nextCode("WORKORDER_CODE"));data.put("plan_id",planId);data.put("bom_id",bom.get("id"));data.put("route_id",route.get("id"));data.put("quantity",plan.get("plan_quantity"));data.put("bom_snapshot",json.writeValueAsString(db.queryForList("SELECT * FROM mm_bom_line WHERE bom_id=?",bom.get("id"))));data.put("route_snapshot",json.writeValueAsString(operations));data.put("created_by",actor);
         fail(operations.stream().filter(op->number(op.get("is_key"))==1).count()!=1,"路线必须配置且只能配置一个关键工序");
@@ -311,9 +360,36 @@ public class FoundationService {
         if(plan.get("order_id")!=null) db.update("UPDATE t_order SET order_status=2 WHERE id=? AND order_status<3",plan.get("order_id"));audit(actor,"work-orders","CREATE",wo);
         return workOrders().stream().filter(w->number(w.get("id"))==wo).findFirst().orElseThrow();
     }
+    private Map<String,Object> singleTaskRoute(long productId) {
+        String code = "SINGLE-PRODUCT-" + productId;
+        var routes = db.queryForList("SELECT * FROM mm_route WHERE code=?", code);
+        if (!routes.isEmpty()) return routes.get(0);
+        long routeId = insert("mm_route", new LinkedHashMap<>(Map.of(
+                "code", code, "name", "整单生产", "product_id", productId, "version", "1")));
+        return get("routes", routeId);
+    }
+
+    private List<Map<String,Object>> singleTaskOperations(long routeId) {
+        var stations = db.queryForList("SELECT id FROM mm_station ORDER BY id LIMIT 1");
+        fail(stations.isEmpty(), "请先维护一个生产工作站");
+        Map<String,Object> operation = new LinkedHashMap<>();
+        operation.put("code", "SINGLE-ROUTE-" + routeId);
+        operation.put("name", "整单生产");
+        operation.put("route_id", routeId);
+        operation.put("sequence_no", 10);
+        operation.put("station_id", stations.get(0).get("id"));
+        operation.put("standard_minutes", 0);
+        operation.put("requires_qc", 1);
+        operation.put("is_key", 1);
+        insert("mm_operation", operation);
+        return db.queryForList("SELECT * FROM mm_operation WHERE route_id=? ORDER BY sequence_no", routeId);
+    }
     public void checkTaskPredecessors(long taskId) {
+        checkTaskPredecessors(taskId, true);
+    }
+    public void checkTaskPredecessors(long taskId, boolean requireMaterials) {
         mesRules.taskGate(taskId);
-        fulfillment.requireIssued(taskId);
+        if (requireMaterials) fulfillment.requireIssued(taskId);
         var contexts=db.queryForList("SELECT * FROM mm_task_context WHERE task_id=?",taskId);if(contexts.isEmpty())return;
         var c=contexts.get(0);
         List<Map<String,Object>> predecessors=db.queryForList("SELECT t.task_status FROM mm_task_context x JOIN t_production_task t ON t.id=x.task_id WHERE x.work_order_id=? AND (x.operation_id=? OR ((? IS NOT NULL OR ?=1) AND x.sequence_no<?))",c.get("work_order_id"),c.get("predecessor_id"),c.get("predecessor_id"),c.get("is_terminal"),c.get("sequence_no"));
@@ -339,7 +415,7 @@ public class FoundationService {
         // Production completion does not imply delivery; shipping will advance the order in stage two.
     }
     public List<Map<String,Object>> inspections() { return db.queryForList("SELECT * FROM mm_inspection ORDER BY id DESC"); }
-    @Transactional
+    @Transactional(rollbackFor=Exception.class)
     public Map<String,Object> inspect(Map<String,Object> v,long actor) throws Exception {
         fulfillment.lock();
         long templateId=number(v.get("template_id"));Map<String,Object> template=get("qc-templates",templateId);

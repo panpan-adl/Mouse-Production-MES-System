@@ -2,13 +2,14 @@
 import { showBusinessFormError } from '@/utils/businessFormValidation'
 import { useFormDrafts } from '@/composables/useFormDrafts'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import MainLayout from '@/components/MainLayout.vue'
 import { Pencil, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
-import { productionTaskApi, qcInspectionApi, type ProductionTask, type QcInspection } from '@/api/mes'
+import { mapExecutionQcInspection, productionTaskApi, qcInspectionApi, type ProductionTask, type QcInspection } from '@/api/mes'
 
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
 const loading = ref(false)
 const saving = ref(false)
@@ -67,14 +68,25 @@ const formTitle = computed(() => editingId.value ? '修改质检单' : '新增�
 
 onMounted(async () => {
   await loadInspections()
-  await applyRouteTask()
+  try {
+    await applyRouteTask()
+  } catch (error: any) {
+    message.value = error.message || '生产质检入口加载失败，请从质检任务重试。'
+  }
 })
 
 async function loadInspections() {
   loading.value = true
   message.value = ''
   try {
-    inspections.value = await qcInspectionApi.list()
+    const [legacyRecords, executionRecords] = await Promise.all([
+      qcInspectionApi.list(),
+      qcInspectionApi.listExecutionRecords(),
+    ])
+    const unifiedRecords = executionRecords.map(mapExecutionQcInspection)
+    inspections.value = [...legacyRecords, ...unifiedRecords].sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
+    )
   } catch (error: any) {
     message.value = error.message || '质检记录加载失败'
   } finally {
@@ -90,12 +102,16 @@ async function applyRouteTask() {
   typeFilter.value = 'PRODUCTION'
   if (taskNo) keyword.value = taskNo
 
-  const existing = taskNo ? inspections.value.find((item) => item.sourceOrderNo === taskNo) : undefined
+  const existing = inspections.value.find((item) =>
+    (taskNo && item.sourceOrderNo === taskNo) ||
+    (taskId && Number(item.sourceOrderId) === taskId && item.inspectionType === 'PRODUCTION'),
+  )
   if (existing) {
     message.value = `已筛选来源任务/单据「${taskNo}」的质检记录。`
     showBusinessFormError(message.value)
     return
   }
+  if (await openProductionRelease(taskNo, taskId)) return
 
   let task: ProductionTask | undefined
   if (taskId) {
@@ -106,6 +122,23 @@ async function applyRouteTask() {
     }
   }
   openCreateFromTask(taskNo || task?.taskNo || '', taskId || Number(task?.id || 0), task)
+}
+
+async function openProductionRelease(taskNo: string, taskId: number) {
+  if (!taskNo.trim() && !taskId) return false
+  const sources = await qcInspectionApi.listProductionReleaseSources()
+  const source = sources.find((row) => taskNo.trim()
+    ? row.name.toLowerCase() === taskNo.trim().toLowerCase()
+    : Number(row.id) === taskId)
+  if (!source?.work_order_id) return false
+  if (![4, 9].includes(Number(authStore.effectiveRoleId))) {
+    throw new Error('这项生产任务需由质检员在「质量管理 → 质检任务」执行检验并放行。')
+  }
+  await router.push({
+    path: '/manufacturing',
+    query: { workOrder: String(source.work_order_id), taskId: String(source.id), taskNo: source.name },
+  })
+  return true
 }
 
 function typeText(type?: string) {
@@ -267,6 +300,8 @@ async function saveInspection() {
   }
   saving.value = true
   try {
+    if (!editingId.value && form.inspectionType === 'PRODUCTION' &&
+      await openProductionRelease(form.sourceOrderNo || '', Number(form.sourceOrderId || 0))) return
     form.sampleQuantity = Number(form.sampleQuantity || 0)
     form.qualifiedQuantity = Number(form.qualifiedQuantity || 0)
     form.defectiveQuantity = Math.max(form.sampleQuantity - form.qualifiedQuantity, 0)
@@ -331,7 +366,7 @@ const completeDrafts=useFormDrafts({showForm:{open:showForm,fields:{form}, recor
       <div class="flex items-center justify-between">
         <div>
           <h1 class="text-2xl font-bold text-gray-900">质检记录</h1>
-          <p class="text-gray-500 mt-1">新增、查询和跟踪来料/生产/成品质检结果；来源任务/单据用于追溯上游生产任务、采购单或成品入库。</p>
+          <p class="text-gray-500 mt-1">查询和补录质检结果。待检工序请从 <router-link class="underline" to="/quality/tasks">质检任务</router-link> 打开检测清单并放行。</p>
         </div>
         <button class="btn-primary" @click="openCreate"><Plus class="w-4 h-4" />新增质检</button>
       </div>
@@ -400,11 +435,14 @@ const completeDrafts=useFormDrafts({showForm:{open:showForm,fields:{form}, recor
                 <td>{{ item.handleMethod || '-' }}</td>
                 <td class="text-right">
                   <div class="inline-flex items-center justify-end gap-3">
-                    <button class="link-btn inline-flex items-center gap-1" @click="openEdit(item)">
-                      <Pencil class="h-4 w-4" />
-                      修改
-                    </button>
-                    <button class="danger-link" @click="removeInspection(item)">删除</button>
+                    <template v-if="!item.readOnly">
+                      <button class="link-btn inline-flex items-center gap-1" @click="openEdit(item)">
+                        <Pencil class="h-4 w-4" />
+                        修改
+                      </button>
+                      <button class="danger-link" @click="removeInspection(item)">删除</button>
+                    </template>
+                    <span v-else class="text-sm text-gray-500">MES流程记录</span>
                   </div>
                 </td>
               </tr>
