@@ -271,7 +271,15 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         ledgerDb.queryForList("SELECT id FROM mm_guard WHERE id=1 FOR UPDATE");
         PurchaseOrder purchaseOrder = purchaseOrderMapper.findById(id);
         if (purchaseOrder != null) {
-            if(!PurchaseOrderStatus.DRAFT.equals(purchaseOrder.getStatus()))throw new IllegalArgumentException("仅未提交草稿可删除，已审批和已收货单据须保留");
+            if (List.of(PurchaseOrderStatus.PARTIAL_RECEIVED, PurchaseOrderStatus.COMPLETED).contains(purchaseOrder.getStatus())
+                    || ledgerDb.queryForObject("SELECT COUNT(*) FROM t_purchase_order_item WHERE po_id=? AND received_quantity>0", Long.class, id)>0
+                    || ledgerDb.queryForObject("SELECT COUNT(*) FROM t_stock_in WHERE source_order_id=? AND stock_in_type='PURCHASE_RECEIPT'", Long.class, id)>0
+                    || ledgerDb.queryForObject("SELECT COUNT(*) FROM mm_stock_posting WHERE kind='PURCHASE' AND source_id=?", Long.class, id)>0)
+                throw new IllegalArgumentException("采购单已有收货入库记录，不能删除，请通过供应商退货处理");
+            if (ledgerDb.queryForObject("SELECT COUNT(*) FROM mm_document WHERE source_id=? AND kind IN ('PURCHASE_RECEIPT','PURCHASE_RETURN') AND status<>'CANCELLED'", Long.class, id)>0)
+                throw new IllegalArgumentException("请先取消这张采购单关联的未过账收货／退货单，再删除采购订单");
+            ledgerDb.update("UPDATE t_material_request SET request_status='PURCHASE_REQUESTED',updated_at=NOW() WHERE is_deleted=0 AND id IN (SELECT request_id FROM mm_purchase_request_order WHERE po_id=?)", id);
+            purchaseOrder.setStatus(PurchaseOrderStatus.CANCELLED);
             purchaseOrder.setIsDeleted(1);
             purchaseOrder.setUpdatedAt(new Date());
             purchaseOrderMapper.update(purchaseOrder);

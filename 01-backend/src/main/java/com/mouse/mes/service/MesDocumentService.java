@@ -13,12 +13,130 @@ import org.springframework.transaction.annotation.Transactional;
 public class MesDocumentService {
     private final JdbcTemplate db;private final MesRulesService rules;private final StockInService in;private final StockOutService out;private final LineStockService line;private final ObjectMapper json;
     private static final Set<String> KINDS=Set.of("PURCHASE_RECEIPT","PURCHASE_RETURN","PRODUCTION_RECEIPT","SALES_SHIPMENT","SALES_RETURN","LINE_RETURN","LINE_ISSUE");
+    private static final String COMMON_INCOMING_CODE="QC-AUTO-I-COMMON";
     public MesDocumentService(JdbcTemplate db,MesRulesService rules,StockInService in,StockOutService out,LineStockService line,ObjectMapper json){this.db=db;this.rules=rules;this.in=in;this.out=out;this.line=line;this.json=json;}
     static long id(Object v){return MesRulesService.id(v);}static BigDecimal dec(Object v){return MesRulesService.dec(v);}static void require(boolean b,String m){MesRulesService.require(b,m);}
     private long count(String sql,Object...args){return Objects.requireNonNull(db.queryForObject(sql,Long.class,args));}
     private void lock(){db.queryForList("SELECT id FROM mm_guard WHERE id=1 FOR UPDATE");}
     public List<Map<String,Object>> documents(){return db.queryForList("SELECT d.*,w.warehouse_name,u.real_name actor_name FROM mm_document d JOIN t_warehouse w ON w.id=d.warehouse_id LEFT JOIN t_user u ON u.id=d.actor_id ORDER BY d.id DESC");}
     public List<Map<String,Object>> lines(long doc){return db.queryForList("SELECT l.*,m.material_code,m.material_name,b.lot_no,(SELECT status FROM mm_document_check c WHERE c.line_id=l.id ORDER BY id DESC LIMIT 1) qc_status FROM mm_document_line l JOIN t_material m ON m.id=l.material_id JOIN t_lot b ON b.id=l.lot_id WHERE document_id=? ORDER BY l.id",doc);}
+    public List<Map<String,Object>> pendingInspections(){
+        return db.queryForList("""
+                SELECT d.id,d.code,d.kind,w.warehouse_name,COUNT(*) AS pending_batches
+                FROM mm_document d
+                JOIN t_warehouse w ON w.id=d.warehouse_id
+                JOIN mm_document_line l ON l.document_id=d.id
+                WHERE d.status IN ('DRAFT','CONFIRMED') AND d.kind IN ('PURCHASE_RECEIPT','SALES_SHIPMENT')
+                  AND COALESCE((SELECT c.status FROM mm_document_check c WHERE c.line_id=l.id ORDER BY c.id DESC LIMIT 1),'')<>'RELEASED'
+                GROUP BY d.id,d.code,d.kind,w.warehouse_name
+                ORDER BY d.id DESC
+                """);
+    }
+    @Transactional
+    public List<Map<String,Object>> inspectionTemplates(long documentId,long actor){
+        lock();var docs=db.queryForList("SELECT * FROM mm_document WHERE id=?",documentId);require(docs.size()==1,"仓储单据不存在");var doc=docs.get(0);
+        require(Set.of("DRAFT","CONFIRMED").contains(doc.get("status")),"已过账单据不能生成检验模板");String kind=doc.get("kind").toString();String qcKind=kind.equals("PURCHASE_RECEIPT")?"INCOMING":"SHIPPING";
+        require(Set.of("PURCHASE_RECEIPT","SALES_SHIPMENT","SALES_RETURN").contains(kind),"该单据类型无需生成检验模板");
+        var materials=db.queryForList("SELECT DISTINCT l.material_id,m.material_name FROM mm_document_line l JOIN t_material m ON m.id=l.material_id WHERE l.document_id=?",documentId);require(!materials.isEmpty(),"单据没有物料明细");
+        if(kind.equals("PURCHASE_RECEIPT"))return incomingTemplate(materials,actor);
+        Set<Long> products=new LinkedHashSet<>();
+        for(var material:materials){
+            var found=db.queryForList("SELECT product_id FROM mm_product_material WHERE material_id=?",Long.class,material.get("material_id"));
+            require(found.size()==1,"请核对成品「"+material.get("material_name")+"」对应的产品");
+            products.add(found.get(0));
+        }
+        require(products.size()==1,"这张单据包含多个产品的物料，请按产品拆分批次后生成对应检验模板");long product=products.iterator().next();
+        var existing=usableTemplates(product,qcKind);
+        if(!existing.isEmpty())return existing;
+        String code="QC-AUTO-S-"+product;
+        return createInspectionTemplate(product,qcKind,code,shippingInspectionItems(product,code),actor);
+    }
+    private List<Map<String,Object>> incomingTemplate(List<Map<String,Object>> materials,long actor){
+        Set<Long> commonProducts=commonIncomingProducts(materials);
+        for(long product:commonProducts){
+            var existing=usableTemplates(product,"INCOMING");
+            if(!existing.isEmpty())return existing;
+        }
+        long product=commonProducts.stream().findFirst().orElse(0L);
+        if(product==0){
+            var common=usableTemplates(0,"INCOMING");
+            if(!common.isEmpty())return common;
+        }
+        String code=product==0?COMMON_INCOMING_CODE:"QC-AUTO-I-"+product;
+        List<Long> checks=List.of(
+                checklistItem("QC-AUTO-I-MATERIAL","物料与批次核对","核对到货物料编号、规格和供应商批次与收货单及采购要求一致，记录实际结果。"),
+                checklistItem("QC-AUTO-I-APPEARANCE","外观与包装检查","检查物料和包装的完整性，记录破损、受潮、污染或缺件等实际发现。"));
+        return createInspectionTemplate(product,"INCOMING",code,checks,actor);
+    }
+    private Set<Long> commonIncomingProducts(List<Map<String,Object>> materials){
+        Set<Long> commonProducts=new TreeSet<>();
+        boolean first=true;
+        for(var material:materials){
+            var products=db.queryForList("SELECT DISTINCT b.product_id FROM mm_bom_line l JOIN mm_bom b ON b.id=l.bom_id WHERE l.material_id=?",Long.class,material.get("material_id"));
+            if(first)commonProducts.addAll(products);
+            else commonProducts.retainAll(products);
+            first=false;
+            if(commonProducts.isEmpty())break;
+        }
+        return commonProducts;
+    }
+    private List<Map<String,Object>> usableTemplates(long product,String kind){
+        return db.queryForList("""
+                SELECT q.* FROM mm_qc_template q
+                WHERE q.product_id=? AND q.kind=? AND (q.product_id<>0 OR q.code=?)
+                  AND EXISTS (SELECT 1 FROM mm_qc_line l JOIN mm_qc_item i ON i.id=l.item_id WHERE l.template_id=q.id)
+                ORDER BY q.id DESC LIMIT 1
+                """,product,kind,COMMON_INCOMING_CODE);
+    }
+    private List<Map<String,Object>> createInspectionTemplate(long product,String qcKind,String code,List<Long> checks,long actor){
+        var existingCode=db.queryForList("SELECT * FROM mm_qc_template WHERE code=?",code);
+        long template;
+        if(existingCode.isEmpty()){
+            String name=product==0?"通用来料批次检验":db.queryForObject("SELECT CONCAT(product_name,?) FROM t_product WHERE id=?",String.class,qcKind.equals("SHIPPING")?"出货自动检验":"来料自动检验",product);
+            if(name.length()>100)name=name.substring(0,100);
+            db.update("INSERT INTO mm_qc_template(code,name,product_id,kind,version,phase) VALUES(?,?,?,?,?,'FINAL')",code,name,product,qcKind,"AUTO-1");
+            template=id(db.queryForMap("SELECT id FROM mm_qc_template WHERE code=?",code).get("id"));
+        }else{
+            var row=existingCode.get(0);
+            require(id(row.get("product_id"))==product&&qcKind.equals(row.get("kind")),"自动检验模板编号冲突，请联系管理员");
+            template=id(row.get("id"));
+        }
+        for(long check:new LinkedHashSet<>(checks))db.update("INSERT INTO mm_qc_line(template_id,item_id) VALUES(?,?)",template,check);
+        db.update("INSERT INTO mm_audit(actor_id,resource,action,record_id) VALUES(?,'qc-templates','GENERATE_FOR_DOCUMENT',?)",actor,template);
+        return db.queryForList("SELECT * FROM mm_qc_template WHERE id=?",template);
+    }
+    private List<Long> templateItemIds(long template){
+        return db.queryForList("SELECT l.item_id FROM mm_qc_line l JOIN mm_qc_item i ON i.id=l.item_id WHERE l.template_id=? ORDER BY l.id",Long.class,template);
+    }
+    private List<Long> shippingInspectionItems(long product,String code){
+        var finalTemplates=db.queryForList("""
+                SELECT q.id FROM mm_qc_template q
+                WHERE q.product_id=? AND q.kind='PROCESS' AND q.phase IN ('FINAL','LAST')
+                  AND (q.operation_id IS NULL OR EXISTS (
+                      SELECT 1 FROM mm_task_context c WHERE c.operation_id=q.operation_id AND c.is_terminal=1
+                  ))
+                  AND EXISTS (SELECT 1 FROM mm_qc_line l JOIN mm_qc_item i ON i.id=l.item_id WHERE l.template_id=q.id)
+                ORDER BY q.id DESC LIMIT 1
+                """,Long.class,product);
+        List<Long> checks=new ArrayList<>();
+        if(!finalTemplates.isEmpty()){
+            checks.addAll(templateItemIds(finalTemplates.get(0)));
+        }else{
+            checks.add(checklistItem(code+"-VISUAL","成品外观与标识","核对成品型号和标识，检查外观和配件完整性，记录实际发现。"));
+            String specification=db.queryForObject("SELECT specification FROM t_product WHERE id=?",String.class,product);
+            if(specification!=null&&!specification.isBlank()){
+                checks.add(checklistItem(code+"-SPEC","成品规格与功能","按产品档案逐项核对并记录实际结果："+specification.strip()));
+            }
+        }
+        checks.add(checklistItem(code+"-PACK","出货批次与包装","核对实际发货批次、数量和标签与发货单一致，检查包装完整并记录实际结果。"));
+        return checks;
+    }
+    private long checklistItem(String code,String name,String standard){
+        var existing=db.queryForList("SELECT id FROM mm_qc_item WHERE code=?",Long.class,code);
+        if(!existing.isEmpty())return existing.get(0);
+        db.update("INSERT INTO mm_qc_item(code,name,standard,data_type) VALUES(?,?,?,'TEXT')",code,name,standard);
+        return db.queryForObject("SELECT id FROM mm_qc_item WHERE code=?",Long.class,code);
+    }
     public List<Map<String,Object>> returnLots(String kind,long source){
         require(Set.of("PURCHASE_RETURN","SALES_RETURN").contains(kind),"只支持采购或销售退货批次");boolean sales=kind.equals("SALES_RETURN");String items=sales?"t_stock_out_item":"t_stock_in_item",headers=sales?"t_stock_out":"t_stock_in",fk=sales?"stock_out_id":"stock_in_id",type=sales?"stock_out_type":"stock_in_type";
         return db.queryForList("SELECT i.material_id,i.lot_id,l.lot_no,m.material_name,SUM(i.quantity) received_quantity,SUM(i.quantity)-COALESCE((SELECT SUM(dl.quantity) FROM mm_document_line dl JOIN mm_document d ON d.id=dl.document_id WHERE d.kind=? AND d.source_id=? AND d.status='POSTED' AND dl.material_id=i.material_id AND dl.lot_id=i.lot_id),0) quantity FROM "+items+" i JOIN "+headers+" h ON h.id=i."+fk+" JOIN t_lot l ON l.id=i.lot_id JOIN t_material m ON m.id=i.material_id WHERE h.status='COMPLETED' AND h.source_order_id=? AND h."+type+"=? GROUP BY i.material_id,i.lot_id,l.lot_no,m.material_name HAVING quantity>0",kind,source,source,sales?"SALES_SHIPMENT":"PURCHASE_RECEIPT");
@@ -89,19 +207,54 @@ public class MesDocumentService {
         }
     }
     @Transactional
-    public void confirm(long doc){lock();var row=db.queryForMap("SELECT * FROM mm_document WHERE id=? FOR UPDATE",doc);require("DRAFT".equals(row.get("status")),"仅草稿可确认");validateSource(row);db.update("UPDATE mm_document SET status='CONFIRMED' WHERE id=?",doc);}
+    public void confirm(long doc){confirm(doc,0);}
+    @Transactional
+    public void confirm(long doc,long actor){
+        lock();
+        var row=db.queryForMap("SELECT * FROM mm_document WHERE id=? FOR UPDATE",doc);
+        require("DRAFT".equals(row.get("status")),"仅草稿可确认");
+        validateSource(row);
+        if("PURCHASE_RECEIPT".equals(row.get("kind")))inspectionTemplates(doc,actor>0?actor:id(row.get("actor_id")));
+        db.update("UPDATE mm_document SET status='CONFIRMED' WHERE id=?",doc);
+    }
     @Transactional
     public void cancel(long doc){lock();require(db.update("UPDATE mm_document SET status='CANCELLED' WHERE id=? AND status IN ('DRAFT','CONFIRMED')",doc)==1,"已过账单据不能取消，应开反向单据");}
-    @Transactional
+    @Transactional(rollbackFor=Exception.class)
     public void inspectLine(long lineId,Map<String,Object> v,long actor)throws Exception{
         lock();var row=db.queryForMap("SELECT l.*,d.kind,d.status document_status FROM mm_document_line l JOIN mm_document d ON d.id=l.document_id WHERE l.id=? FOR UPDATE",lineId);require(Set.of("DRAFT","CONFIRMED").contains(row.get("document_status")),"已过账或取消单据不能修改检验");
         long template=id(v.get("template_id"));var t=db.queryForMap("SELECT * FROM mm_qc_template WHERE id=?",template);String expected=row.get("kind").equals("PURCHASE_RECEIPT")?"INCOMING":"SHIPPING";require(expected.equals(t.get("kind")),"检测模板场景不匹配");
-        if(expected.equals("INCOMING"))require(count("SELECT COUNT(*) FROM mm_bom_line l JOIN mm_bom b ON b.id=l.bom_id WHERE b.product_id=? AND l.material_id=?",t.get("product_id"),row.get("material_id"))>0,"检测模板不适用于此物料");
+        if(expected.equals("INCOMING")){
+            boolean common=id(t.get("product_id"))==0&&COMMON_INCOMING_CODE.equals(t.get("code"));
+            boolean applies=common
+                    ?commonIncomingProducts(db.queryForList("SELECT DISTINCT material_id FROM mm_document_line WHERE document_id=?",row.get("document_id"))).isEmpty()
+                    :count("SELECT COUNT(*) FROM mm_bom_line l JOIN mm_bom b ON b.id=l.bom_id WHERE b.product_id=? AND l.material_id=?",t.get("product_id"),row.get("material_id"))>0;
+            require(applies,"检测模板不适用于此物料");
+        }
         else require(count("SELECT COUNT(*) FROM mm_product_material WHERE product_id=? AND material_id=?",t.get("product_id"),row.get("material_id"))>0,"出货检测模板产品不匹配");
         BigDecimal qualified=dec(v.get("qualified_quantity"));require(qualified.signum()>=0&&qualified.compareTo(dec(row.get("quantity")))<=0,"合格数量无效");boolean passed=qualified.compareTo(dec(row.get("quantity")))==0;
         require(v.get("results") instanceof Map,"请填写检测项结果");Map<?,?> results=(Map<?,?>)v.get("results");var items=db.queryForList("SELECT i.* FROM mm_qc_item i JOIN mm_qc_line l ON l.item_id=i.id WHERE l.template_id=?",template);require(!items.isEmpty(),"模板没有检测项");List<Object> snapshot=new ArrayList<>();
         for(var item:items){Object raw=results.get(String.valueOf(item.get("id")));require(raw instanceof Map,"检测项未填写完整");Map<?,?> r=(Map<?,?>)raw;String actual=String.valueOf(r.getOrDefault("actual",null));require(!actual.isBlank()&&!actual.equals("null"),"检测值不能为空");String verdict=String.valueOf(r.get("result"));require(Set.of("PASS","FAIL").contains(verdict),"检测结论无效");if("NUMBER".equals(item.get("data_type"))){BigDecimal a=dec(actual);verdict=a.compareTo(dec(item.get("lower_limit")))>=0&&a.compareTo(dec(item.get("upper_limit")))<=0?"PASS":"FAIL";}passed&=verdict.equals("PASS");snapshot.add(Map.of("item",item,"actual",actual,"result",verdict));}
         db.update("INSERT INTO mm_document_check(line_id,template_id,quantity,qualified_quantity,results,status,actor_id) VALUES(?,?,?,?,?,?,?)",lineId,template,row.get("quantity"),qualified,json.writeValueAsString(snapshot),passed?"RELEASED":"BLOCKED",actor);
+    }
+    @Transactional(rollbackFor=Exception.class)
+    public int inspectDocument(long documentId,Map<String,Object> input,long actor)throws Exception{
+        lock();var documents=db.queryForList("SELECT * FROM mm_document WHERE id=? FOR UPDATE",documentId);
+        require(documents.size()==1,"入库／出库单不存在");var document=documents.get(0);
+        require(Set.of("DRAFT","CONFIRMED").contains(document.get("status")),"已过账或取消单据不能修改检验");
+        require(Set.of("PURCHASE_RECEIPT","SALES_SHIPMENT","SALES_RETURN").contains(document.get("kind")),"该单据类型不支持整单批量检验");
+        require(input.get("lines") instanceof List,"请选择需要检验的物料批次");var lines=(List<?>)input.get("lines");
+        require(!lines.isEmpty()&&lines.size()<=200,"请选择1至200个物料批次");
+        require(id(input.get("template_id"))>0,"请选择检测模板");
+        require(input.get("results") instanceof Map,"请填写检测项结果");
+        Set<Long> selected=new HashSet<>();
+        for(Object raw:lines){
+            require(raw instanceof Map,"检验明细格式无效");var row=(Map<?,?>)raw;long lineId=id(row.get("line_id"));
+            require(lineId>0&&selected.add(lineId),"物料批次不能重复或为空");
+            require(count("SELECT COUNT(*) FROM mm_document_line WHERE id=? AND document_id=?",lineId,documentId)==1,"所选物料批次不属于当前单据，请刷新后重试");
+            require(row.get("qualified_quantity")!=null&&dec(row.get("qualified_quantity")).stripTrailingZeros().scale()<=2,"请填写每个批次的合格数量，最多两位小数");
+        }
+        for(Object raw:lines){var row=(Map<?,?>)raw;var values=new LinkedHashMap<String,Object>();values.put("template_id",input.get("template_id"));values.put("results",input.get("results"));values.put("qualified_quantity",row.get("qualified_quantity"));inspectLine(id(row.get("line_id")),values,actor);}
+        return lines.size();
     }
     @Transactional
     public void post(long doc,long actor){

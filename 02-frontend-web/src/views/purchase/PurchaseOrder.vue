@@ -25,6 +25,7 @@ import {
   type Warehouse,
 } from '@/api/mes'
 import { useAuthStore } from '@/stores/auth'
+import request from '@/utils/request'
 
 type ArrivalFilter = '' | 'NOT_RECEIVED' | 'PARTIAL_RECEIVED' | 'RECEIVED'
 type FormMode = 'create' | 'edit'
@@ -71,6 +72,72 @@ function openLinkedOrder() {
 }
 watch(() => route.query.orderId, openLinkedOrder)
 const isWarehouseManager = computed(() => authStore.effectiveRoleId === 5)
+type ProcurementRow = Record<string, any>
+const showOrderProcurement=ref(false),procurementBusy=ref(false),procurementError=ref('')
+const procurementOrders=ref<ProcurementRow[]>([]),procurementBoms=ref<ProcurementRow[]>([]),procurementLines=ref<ProcurementRow[]>([])
+const procurement=reactive({orderId:0,bomId:'',supplierId:0,expectedDate:''})
+const procurementOrder=computed(()=>procurementOrders.value.find(o=>Number(o.id)===Number(procurement.orderId)))
+const procurementBomOptions=computed(()=>procurementBoms.value.filter(b=>b.product_name===procurementOrder.value?.product_name))
+const procurementNeedsBom=computed(()=>Number(procurementOrder.value?.uncovered_quantity||0)>0)
+const procurementMissingBom=computed(()=>procurementNeedsBom.value&&!procurementBomOptions.value.length)
+const procurementSelectedBom=computed(()=>procurementBomOptions.value.find(b=>String(b.id)===procurement.bomId))
+const procurementBomNeedsComponents=computed(()=>procurementNeedsBom.value&&Number(procurementSelectedBom.value?.requires_components)===1)
+const preparingProcurementBom=ref(false)
+const procurementCalculated=ref(false)
+const shortagesToBuy=computed(()=>procurementLines.value.filter(l=>Number(l.shortage_quantity)>0))
+let procurementRevision=0
+function resetProcurementPreview(){procurementRevision++;procurementLines.value=[];procurementError.value='';procurementCalculated.value=false}
+async function selectProcurementOrder(){
+  procurement.bomId=procurementNeedsBom.value&&procurementBomOptions.value.length===1?String(procurementBomOptions.value[0].id):''
+  resetProcurementPreview()
+  if(!procurementMissingBom.value)return
+  const revision=procurementRevision
+  preparingProcurementBom.value=true
+  try{
+    const bom=await request.post<ProcurementRow>(`/purchase-order/order-shortages/${procurement.orderId}/ensure-bom`,{})
+    if(revision!==procurementRevision)return
+    procurementBoms.value.push(bom)
+    procurement.bomId=String(bom.id)
+  }catch(e:any){
+    if(revision===procurementRevision)procurementError.value=e.message
+  }finally{
+    preparingProcurementBom.value=false
+  }
+}
+async function openOrderProcurement(){
+  showOrderProcurement.value=true;resetProcurementPreview();procurementBusy.value=true
+  try{
+    const data=await request.get<{orders:ProcurementRow[];boms:ProcurementRow[]}>('/purchase-order/order-shortages/options')
+    procurementOrders.value=data.orders;procurementBoms.value=data.boms
+    Object.assign(procurement,{orderId:Number(data.orders[0]?.id||0),bomId:'',supplierId:Number(suppliers.value[0]?.id||0),expectedDate:''})
+    await selectProcurementOrder()
+  }catch(e:any){procurementError.value=e.message}finally{procurementBusy.value=false}
+}
+async function calculateOrderShortages(){
+  if(!procurement.orderId||procurementBusy.value||preparingProcurementBom.value||procurementBomNeedsComponents.value||(procurementNeedsBom.value&&!procurement.bomId))return
+  resetProcurementPreview()
+  const revision=procurementRevision;procurementBusy.value=true
+  try{
+    const data=await request.get<{lines:ProcurementRow[]}>(`/purchase-order/order-shortages/${procurement.orderId}`,{params:{bomId:procurement.bomId||undefined}})
+    if(revision===procurementRevision){
+      procurementLines.value=data.lines.map(l=>({...l,unit_price:0}))
+      procurementCalculated.value=true
+    }
+  }catch(e:any){if(revision===procurementRevision)procurementError.value=e.message}finally{procurementBusy.value=false}
+}
+async function createOrderProcurement(){
+  if(procurementBusy.value||!shortagesToBuy.value.length)return
+  procurementBusy.value=true;procurementError.value=''
+  try{
+    const created=await request.post<PurchaseOrder>(`/purchase-order/order-shortages/${procurement.orderId}`,{
+      supplierId:Number(procurement.supplierId),bomId:procurement.bomId?Number(procurement.bomId):null,expectedDate:procurement.expectedDate||null,
+      items:shortagesToBuy.value.map(l=>({materialId:Number(l.material_id),quantity:Number(l.shortage_quantity),unitPrice:Number(l.unit_price)})),
+    })
+    showOrderProcurement.value=false;await loadOrders()
+    message.value=`已生成采购草稿 ${created.poNo}，共 ${created.items?.length||0} 种缺料；核对价格后提交审批，再分批收货入库。`
+  }catch(e:any){procurementError.value=e.message}finally{procurementBusy.value=false}
+}
+function canRemoveOrder(order:PurchaseOrder){return !['PARTIAL_RECEIVED','COMPLETED'].includes(order.status||'')&&!(order.items||[]).some(l=>Number(l.receivedQuantity)>0)}
 
 const emptyItem = (): PurchaseOrderItem => ({
   materialId: materials.value[0]?.id || 0,
@@ -524,14 +591,16 @@ async function removeOrder(order: PurchaseOrder) {
     showBusinessFormError(message.value)
     return
   }
-  if (!order.id || !window.confirm(`确认删除采购订单“${order.poNo}”吗？`)) return
+  if (!order.id || saving.value || !window.confirm(`确认删除录入错误的采购订单“${order.poNo}”吗？有收货记录的订单不能删除。`)) return
+  saving.value=true
   try {
     await purchaseOrderApi.remove(order.id)
-    message.value = '采购订单已删除'
+    if(detailOrder.value?.id===order.id)showDetail.value=false
     await loadOrders()
+    message.value = '采购订单已删除，关联物料需求可重新办理采购'
   } catch (error: any) {
     message.value = error.message || '删除采购订单失败'
-  }
+  } finally { saving.value=false }
 }
 
 function formatDate(value?: string) {
@@ -560,10 +629,10 @@ const completeDrafts=useFormDrafts({showForm:{open:showForm,fields:{form}, recor
         <div>
           <h1 class="text-2xl font-bold text-gray-900">采购订单</h1>
         </div>
-        <button v-if="!isWarehouseManager" class="btn-primary" @click="openCreate">
+        <div v-if="!isWarehouseManager" class="flex gap-3"><button class="btn-secondary" @click="openOrderProcurement">按销售订单汇总采购</button><button class="btn-primary" @click="openCreate">
           <Plus class="w-4 h-4" />
           新增采购单
-        </button>
+        </button></div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -637,7 +706,7 @@ const completeDrafts=useFormDrafts({showForm:{open:showForm,fields:{form}, recor
                   <button v-if="canReceive(item)" class="link-btn" @click="openReceive(item)">确认收货</button>
                   <button v-else-if="needsStatusSync(item)" class="link-btn" :disabled="saving" @click="syncReceivedStatus(item)">同步状态</button>
                   <button v-else-if="!isWarehouseManager && item.status==='DRAFT'" class="link-btn" @click="openEdit(item)">补录明细</button>
-                  <button v-if="!isWarehouseManager" class="danger-link" @click="removeOrder(item)">删除</button>
+                  <button v-if="!isWarehouseManager&&canRemoveOrder(item)" :disabled="saving" class="danger-link" @click="removeOrder(item)">删除</button>
                 </td>
               </tr>
             </tbody>
@@ -891,6 +960,36 @@ const completeDrafts=useFormDrafts({showForm:{open:showForm,fields:{form}, recor
           </div>
         </div>
       </div>
+    </div>
+    <div v-if="showOrderProcurement" class="modal-mask" @click.self="!procurementBusy&&!preparingProcurementBom&&(showOrderProcurement=false)">
+      <form class="modal-card max-w-6xl" @submit.prevent="createOrderProcurement">
+        <div class="flex justify-between items-center mb-4"><h2 class="text-xl font-bold">按销售订单汇总采购</h2><button type="button" :disabled="procurementBusy||preparingProcurementBom" class="icon-btn" @click="showOrderProcurement=false"><X class="w-5 h-5" /></button></div>
+        <p class="text-sm text-gray-500 mb-4">按订单物料需求扣除已领料、有效库存及该订单尚未收齐的采购数量，将剩余缺料合到一张采购草稿。请确认所选供应商能供应这些物料。</p>
+        <div v-if="procurementError" role="alert" class="mb-4 rounded-xl bg-red-50 text-red-700 p-3">{{procurementError}}</div>
+        <p v-if="procurementBomNeedsComponents" role="status" class="mb-4 rounded-xl bg-amber-50 p-3 text-amber-800">
+          BOM 版本已建立。请在「BOM组成」录入实际物料和单台用量，再计算采购缺口。
+          <router-link v-if="authStore.hasMenu('/foundation/bom-lines')" class="underline" to="/foundation/bom-lines">打开 BOM 组成</router-link>
+        </p>
+        <fieldset :disabled="procurementBusy||preparingProcurementBom" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label class="field-label">销售订单<select v-model.number="procurement.orderId" class="input mt-1" required @change="selectProcurementOrder"><option :value="0">请选择销售订单</option><option v-for="order in procurementOrders" :key="order.id" :value="Number(order.id)">{{order.order_no}} · {{order.product_name}} · {{order.quantity}} 件</option></select></label>
+          <label class="field-label">未下发部分的物料清单
+            <select v-model="procurement.bomId" class="input mt-1" :disabled="!procurementNeedsBom||procurementMissingBom" @change="resetProcurementPreview">
+              <option value="">{{preparingProcurementBom?'正在建立 BOM 版本…':!procurementOrder?'请先选择销售订单':!procurementNeedsBom?'已全部下发，使用工单冻结清单':'请选择 BOM 版本'}}</option>
+              <option v-for="bom in procurementBomOptions" :key="bom.id" :value="String(bom.id)">{{bom.name}} · {{bom.version}}</option>
+            </select>
+          </label>
+          <label class="field-label">供应商<select v-model.number="procurement.supplierId" required class="input mt-1"><option :value="0">请选择供应商</option><option v-for="supplier in suppliers" :key="supplier.id" :value="supplier.id">{{supplier.supplierName}}</option></select></label>
+          <label class="field-label">预计到货日期<input v-model="procurement.expectedDate" type="date" class="input mt-1" /></label>
+        </fieldset>
+        <button type="button" class="btn-secondary my-4" :disabled="procurementBusy||preparingProcurementBom||procurementBomNeedsComponents||!procurement.orderId||(procurementNeedsBom&&!procurement.bomId)" @click="calculateOrderShortages">{{procurementBusy?'处理中…':'计算全部物料缺口'}}</button>
+        <div v-if="procurementLines.length" class="overflow-x-auto rounded-xl border border-gray-100">
+          <table class="data-table"><thead><tr><th>物料编号 / 名称</th><th>尚需领料</th><th>有效库存</th><th>待收采购</th><th>本次采购</th><th>采购单价（元）</th></tr></thead><tbody>
+            <tr v-for="line in procurementLines" :key="line.material_id"><td>{{line.material_code}}<br />{{line.material_name}}</td><td>{{line.required_quantity}} {{line.unit}}</td><td>{{line.available_quantity}}</td><td>{{line.pending_quantity}}</td><td class="font-semibold">{{line.shortage_quantity}} {{line.unit}}</td><td><input v-if="Number(line.shortage_quantity)>0" v-model.number="line.unit_price" type="number" min="0" step="0.01" required class="input w-28" :disabled="procurementBusy" /><span v-else class="text-gray-500">无需采购</span></td></tr>
+          </tbody></table>
+        </div>
+        <p v-if="procurementCalculated&&!shortagesToBuy.length" class="mt-3 text-green-700">缺口计算完成，无需重复采购。</p>
+        <div class="flex justify-end gap-3 mt-6"><button type="button" class="btn-secondary" :disabled="procurementBusy||preparingProcurementBom" @click="showOrderProcurement=false">取消</button><button class="btn-primary" :disabled="procurementBusy||preparingProcurementBom||!procurement.supplierId||!shortagesToBuy.length">{{procurementCalculated?`生成采购草稿（${shortagesToBuy.length} 种物料）`:'生成采购草稿'}}</button></div>
+      </form>
     </div>
   </component>
 </template>

@@ -437,12 +437,13 @@ CREATE TABLE t_location (
 CREATE TABLE t_lot (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '批次ID',
     material_id BIGINT NOT NULL COMMENT '物料ID',
-    lot_no VARCHAR(50) NOT NULL UNIQUE COMMENT '批次号',
+    lot_no VARCHAR(64) NOT NULL COMMENT '批次号',
     production_date DATETIME COMMENT '生产日期',
     expire_date DATETIME COMMENT '过期日期',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    is_deleted TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除'
+    is_deleted TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    UNIQUE KEY uq_lot_material_no (material_id, lot_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='批次表';
 
 CREATE TABLE t_inventory (

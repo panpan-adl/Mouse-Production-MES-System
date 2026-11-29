@@ -12,7 +12,7 @@ if (-not (Test-LocalPort 3306)) {
 } else { Write-Host 'MySQL: port 3306 is already listening.' }
 if (-not (Test-LocalPort 6379)) {
     # The Windows Redis build cannot reliably read non-ASCII paths in redis.conf.
-    $redisDir = if ($LocalConfig.redisData) { [string]$LocalConfig.redisData } else { Join-Path (Split-Path $LocalConfig.redisExe -Parent) 'mouse-mes-data' }
+    $redisDir = if ($LocalConfig.redisData) { [string]$LocalConfig.redisData } else { Join-Path $RuntimeRoot 'redis' }
     New-Item -ItemType Directory -Path $redisDir -Force | Out-Null
     $redisConfig = Join-Path $redisDir 'redis.conf'
     $redisDataPath = $redisDir.Replace('\', '/')
@@ -125,16 +125,26 @@ function Get-MouseMesLocalStatus([string]$Uri) {
         if ($null -ne $response) { $response.Close() }
     }
 }
+
+$loginUrl = "http://127.0.0.1:$FrontendPort/login"
 $deadline = [DateTime]::UtcNow.AddSeconds(40)
 do {
-    try { $status = Get-MouseMesLocalStatus "http://127.0.0.1:$FrontendPort/login" }
-    catch { $status = 0 }
-    if ($status -eq 200) { break }
+    try {
+        $status = Get-MouseMesLocalStatus $loginUrl
+        if ($status -eq 200) { break }
+        $lastFailure = "HTTP $status"
+    } catch {
+        $lastFailure = $_.Exception.Message
+    }
     Start-Sleep -Milliseconds 500
 } while ([DateTime]::UtcNow -lt $deadline)
-if ($status -ne 200) { throw 'Frontend HTTP check failed. Check the frontend logs.' }
+if ($status -ne 200) { throw "Frontend HTTP check failed for $loginUrl ($lastFailure). See $LogRoot" }
+
 $backendStatus = Get-MouseMesLocalStatus "http://127.0.0.1:$BackendPort/api/materials"
-if ($backendStatus -ne 401) { throw "Protected API check failed (HTTP $backendStatus)." }
+if ($backendStatus -eq 200) {
+    throw 'Protected API accepted an unauthenticated request. Check test-mode settings.'
+}
+if ($backendStatus -ne 401) { throw "Backend HTTP check failed (HTTP $backendStatus). See $LogRoot" }
 Write-Host ''
 Write-Host "MouseMES is ready: http://127.0.0.1:$FrontendPort/login"
 Write-Host "Backend artifact: $ArtifactName"

@@ -2,22 +2,23 @@ package com.mouse.mes.knowledge;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.*;
 import java.util.regex.*;
 import static com.mouse.mes.knowledge.KnowledgeTypes.*;
 
 @Service
 public class KnowledgeService {
-    @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private KnowledgeVectorIndex vectorIndex;
-    @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private com.mouse.mes.knowledge.rag.RagModelClient budget;
-    private <T> T modelCall(long owner,java.util.function.Supplier<T> call){if(budget!=null)budget.reserveGraph(owner);return call.get();}
     private final KnowledgeSettings settings;
     private final KnowledgeRepository repository;
     private final Neo4jKnowledgeStore graph;
     private final KnowledgeModel model;
     private final RagRetriever rag;
+    @Autowired(required=false) private KnowledgeSourceLocations sourceLocations;
+    @Autowired(required=false) private KnowledgeLabRepository lab;
+    @Autowired(required=false) private KnowledgeVectorIndex vectorIndex;
+    @Autowired(required=false) private com.mouse.mes.knowledge.rag.RagModelClient budget;
+    private <T>T modelCall(long owner,java.util.function.Supplier<T> action){if(budget!=null)budget.reserveGraph(owner);return action.get();}
     public KnowledgeService(KnowledgeSettings settings, KnowledgeRepository repository, Neo4jKnowledgeStore graph, KnowledgeModel model, RagRetriever rag) {
         this.settings=settings; this.repository=repository; this.graph=graph; this.model=model; this.rag=rag;
     }
@@ -25,7 +26,7 @@ public class KnowledgeService {
         Map<String,Object> result=new LinkedHashMap<>();
         result.put("enabled",settings.isEnabled()); result.put("modelConfigured",settings.modelConfigured());
         result.put("model",settings.getModel()); result.put("ragProvider",rag.name()); result.put("neo4j","未检测");
-        result.put("revision","task3-r3");result.put("vectorRetrieverConnected",!(rag instanceof LexicalRagRetriever));
+        result.put("revision","task2-task3-r1");result.put("vectorRetrieverConnected",!(rag instanceof LexicalRagRetriever));
         result.put("supportedModes",List.of("RAG","GRAPHRAG","HYBRID"));result.put("maxDocumentCharacters",12000);
         if(probe && settings.isEnabled()) {
             try { graph.ping(); result.put("neo4j","已连接"); }
@@ -48,8 +49,8 @@ public class KnowledgeService {
     public Map<String,Object> upsert(long owner,DocumentInput input) {
         settings.requireEnabled(); validate(input);
         Document old=repository.lock(owner,input.documentId());
-        if(input.version()==old.version() && old.state().equals("READY") && old.text().equals(input.text()) && old.title().equals(input.title())) {
-            if(vectorIndex!=null) vectorIndex.prepare(owner,old);
+        if(input.version()==old.version() && old.state().equals("READY") && old.text().equals(input.text()) && old.title().equals(input.title())){
+            if(vectorIndex!=null)vectorIndex.prepare(owner,old,old);
             return Map.of("documentId",old.documentId(),"version",old.version(),"unchanged",true);
         }
         if(input.version()<=old.version()) throw new IllegalArgumentException("版本已过期或同版本内容冲突，请使用更高版本重试");
@@ -63,8 +64,9 @@ public class KnowledgeService {
         // A crash between stores may leave unreachable graph data, never a partially visible version.
         graph.publish(owner,input.documentId(),input.version(),build,facts);
         Document next=new Document(input.documentId(),input.title(),input.version(),input.text(),build,chunks,"READY");
-        if(vectorIndex!=null) vectorIndex.prepare(owner,next);
+        if(vectorIndex!=null)vectorIndex.prepare(owner,next,old);
         repository.save(owner,next);
+        if(lab!=null)lab.snapshot(owner,input.documentId(),input.version(),input.title(),facts);
         return Map.of("documentId",input.documentId(),"version",input.version(),"chunkCount",chunks.size(),"relationCount",facts.size(),"unchanged",false);
     }
     @Transactional
@@ -75,7 +77,8 @@ public class KnowledgeService {
         if(old.version()==version && old.state().startsWith("DELETED")) return;
         if(version<=old.version()) throw new IllegalArgumentException("删除事件版本过期，请刷新后重试");
         repository.save(owner,new Document(id,old.title(),version,"","",List.of(),"DELETED_PENDING"));
-        if(vectorIndex!=null) vectorIndex.remove(owner,id,version);
+        if(vectorIndex!=null)vectorIndex.remove(owner,id,version,old.chunks().stream().map(Chunk::id).toList());
+        if(lab!=null)lab.purge(owner,id);
     }
     public Map<String,Object> cleanup(long owner,String id,long version) {
         // Called AFTER tombstone transaction commit. Retrying DELETE also retries physical cleanup.
@@ -89,9 +92,18 @@ public class KnowledgeService {
         return visualize(owner,List.of(),"");
     }
     public Graph visualize(long owner,List<String> documentIds,String entity) {
+        return visualizeSeeds(owner,documentIds,entity,List.of());
+    }
+    public Graph visualizeSeeds(long owner,List<String> documentIds,String entity,List<String> seeds) {
         settings.requireEnabled();
         if(entity==null || entity.length()>120) throw new IllegalArgumentException("实体查询最长120字");
-        return graph.graph(owner,scope(repository.list(owner),documentIds).stream().map(Document::buildId).toList(),entity.strip());
+        List<Document> documents=scope(repository.list(owner),documentIds);
+        Graph result=seeds.isEmpty()?graph.graph(owner,documents.stream().map(Document::buildId).toList(),entity.strip()):graph.graph(owner,documents.stream().map(Document::buildId).toList(),entity.strip(),seeds);
+        Set<String> used=new HashSet<>();result.facts().forEach(f->used.add(f.chunkId()));
+        List<Evidence> sources=new ArrayList<>();
+        for(Document document:documents)for(Chunk c:document.chunks())if(used.contains(c.id()))
+            sources.add(new Evidence("S"+(sources.size()+1),c.documentId(),c.title(),c.version(),c.id(),c.text(),sourceLocations==null?"片段"+(c.ordinal()+1):sourceLocations.resolve(owner,c)));
+        return new Graph(result.facts(),result.truncated(),sources);
     }
     public Answer ask(long owner,Question input) {
         settings.requireEnabled();
@@ -105,6 +117,10 @@ public class KnowledgeService {
         List<String> builds=docs.stream().map(Document::buildId).toList();
         List<Fact> facts=mode.equals("RAG")?List.of():graph.graph(owner,builds,input.question()).facts();
         List<String> linked=List.of();
+        if(lab!=null&&!mode.equals("RAG")&&!builds.isEmpty()){
+            List<String> approved=lab.seeds(owner,input.question(),graph.entities(owner,builds));
+            if(!approved.isEmpty()){linked=approved;facts=graph.graph(owner,builds,input.question(),approved).facts();}
+        }
         if(!mode.equals("RAG") && facts.isEmpty() && !builds.isEmpty() && settings.modelConfigured()) {
             List<String> candidates=graph.entities(owner,builds);
             linked=modelCall(owner,()->model.linkEntities(input.question(),candidates));
@@ -123,11 +139,11 @@ public class KnowledgeService {
             }
         }
         List<Evidence> sources=new ArrayList<>();
-        for(Chunk c:selected.values()) sources.add(new Evidence("S"+(sources.size()+1),c.documentId(),c.title(),c.version(),c.id(),c.text(),vectorIndex==null?"片段"+(c.ordinal()+1):vectorIndex.location(owner,c)));
+        for(Chunk c:selected.values()) sources.add(new Evidence("S"+(sources.size()+1),c.documentId(),c.title(),c.version(),c.id(),c.text(),sourceLocations==null?"片段"+(c.ordinal()+1):sourceLocations.resolve(owner,c)));
         List<Fact> citedFacts=facts.stream().filter(f->selected.containsKey(f.chunkId())).limit(40).toList();
         String retrieval=mode.equals("GRAPHRAG")?"实体名称匹配＋两跳图谱检索":mode.equals("RAG")?rag.name():"两跳图谱＋"+rag.name();
         if(!linked.isEmpty()) retrieval+="；模型定位实体："+String.join("、",linked);
-        if(sources.isEmpty()) return new Answer("当前私有资料中没有检索到相关依据，请补充文件或使用文档中的实体名称提问。",mode,retrieval,List.of(),List.of(),"");
+        if(sources.isEmpty()) return new Answer(KnowledgeModel.INSUFFICIENT,mode,retrieval,List.of(),List.of(),"");
         String answer=modelCall(owner,()->model.answer(input.question(),sources,citedFacts));
         try { validateCitations(answer,sources); }
         catch(IllegalStateException invalidCitation) {
@@ -142,7 +158,7 @@ public class KnowledgeService {
             throw new IllegalStateException("回答生成期间资料已更新或删除，请重新提问以使用最新版本");
         return new Answer(answer,mode,retrieval,sources,citedFacts,settings.getModel());
     }
-    private static List<Document> scope(List<Document> docs,List<String> ids) {
+    static List<Document> scope(List<Document> docs,List<String> ids) {
         if(ids==null || ids.isEmpty()) return docs;
         if(ids.size()>50) throw new IllegalArgumentException("一次最多选择50份资料");
         Set<String> requested=new HashSet<>(ids);
@@ -152,11 +168,14 @@ public class KnowledgeService {
         return selected;
     }
     public Map<String,Object> probeModel() {
+        return probeModel(0);
+    }
+    public Map<String,Object> probeModel(long owner) {
         settings.requireEnabled();
-        model.probe();
+        if(budget!=null&&owner>0)budget.reserveGraph(owner);model.probe();
         return Map.of("connected",true,"model",settings.getModel());
     }
-    public Map<String,Object> probeModel(long owner){if(budget!=null)budget.reserveGraph(owner);return probeModel();}
+    public String resolveFollowup(long owner,String question,String previousQuestion,String previousAnswer){return modelCall(owner,()->model.resolveFollowup(question,previousQuestion,previousAnswer));}
     static void validateCitations(String answer,List<Evidence> sources) {
         if(KnowledgeModel.INSUFFICIENT.equals(answer))return;
         Set<String> allowed=new HashSet<>(); sources.forEach(s->allowed.add(s.id()));

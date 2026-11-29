@@ -8,6 +8,7 @@ public interface LotService {
     List<Lot> findAll();
     Lot findById(Long id);
     Lot findByLotNo(String lotNo);
+    Lot findByLotNo(String lotNo, Long materialId);
     Lot create(Lot lot);
     Lot update(Lot lot);
     void delete(Long id);

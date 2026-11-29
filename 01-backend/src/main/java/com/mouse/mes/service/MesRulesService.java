@@ -135,17 +135,14 @@ public class MesRulesService {
         long sourceRoot=id(source.get("main_unit_id"))==0?id(source.get("id")):id(source.get("main_unit_id")),targetRoot=id(target.get("main_unit_id"))==0?id(target.get("id")):id(target.get("main_unit_id"));require(sourceRoot==targetRoot,"录入单位与物料基本单位不能换算");
         try{return quantity.multiply(dec(source.get("conversion_rate"))).divide(dec(target.get("conversion_rate")),2,java.math.RoundingMode.UNNECESSARY);}catch(ArithmeticException ex){throw new IllegalArgumentException("换算后的库存数量精度超过两位小数，请调整单位或数量");}
     }
-    public void taskGate(long task){
-        var contexts=db.queryForList("SELECT * FROM mm_task_context WHERE task_id=?",task);if(contexts.isEmpty())return;
-        require(count("SELECT COUNT(*) FROM mm_work_order WHERE id=? AND status='SCRAP_HOLD'",contexts.get(0).get("work_order_id"))==0,"工单存在报废处置，已冻结后续生产");
-        long station=id(contexts.get(0).get("station_id"));equipmentAvailable(station);
-        require(count("SELECT COUNT(*) FROM mm_nc WHERE task_id=? AND status<>'CLOSED'",task)==0,"任务存在未完成的不合格处置，请先返工或审批");
-        var slots=db.queryForList("SELECT * FROM mm_task_slot WHERE task_id=?",task);
-        require(!slots.isEmpty(),"任务尚未排产，请先分配工作站、负责人和生产时间");var slot=slots.get(0);
-        LocalDateTime now=LocalDateTime.now();LocalDateTime start=LocalDateTime.parse(slot.get("start_at").toString().replace(' ','T')),end=LocalDateTime.parse(slot.get("end_at").toString().replace(' ','T'));
-        require(!now.isBefore(start)&&now.isBefore(end),"当前不在任务计划生产时间内，请调整排产后开工/报工");
-        require(count("SELECT COUNT(*) FROM mm_schedule s JOIN mm_member m ON m.team_id=s.team_id WHERE s.station_id=? AND m.user_id=? AND s.start_at<=? AND s.end_at>=?",station,slot.get("owner_id"),start,end)>0,"负责人没有覆盖该任务时段的工作站排班");
-        require(count("SELECT COUNT(*) FROM t_user WHERE id=? AND deleted=0 AND status<>0",slot.get("owner_id"))==1,"任务负责人已离职或停用");
+    public void taskGate(long task) {
+        var contexts = db.queryForList("SELECT * FROM mm_task_context WHERE task_id=?", task);
+        if (contexts.isEmpty()) return;
+        require(count("SELECT COUNT(*) FROM mm_work_order WHERE id=? AND status='SCRAP_HOLD'",
+                contexts.get(0).get("work_order_id")) == 0,
+                "工单存在报废处置，已冻结后续生产");
+        require(count("SELECT COUNT(*) FROM mm_nc WHERE task_id=? AND status<>'CLOSED'", task) == 0,
+                "任务存在未完成的不合格处置，请先返工或审批");
     }
     @Scheduled(fixedDelay=60000,initialDelay=15000)
     public void periodicChecks(){

@@ -18,6 +18,7 @@ import java.util.List;
 @Service
 public class ProductionReportServiceImpl implements ProductionReportService {
     @Autowired private com.mouse.mes.service.LineStockService lineStock;
+    @Autowired private com.mouse.mes.service.ReportMaterialIssueService reportMaterialIssue;
 
     @Autowired
     private com.mouse.mes.service.FoundationService foundationService;
@@ -71,7 +72,6 @@ public class ProductionReportServiceImpl implements ProductionReportService {
     @Override
     @Transactional
     public ProductionReport create(ProductionReport productionReport) {
-        foundationService.checkTaskPredecessors(productionReport.getTaskId() == null ? 0 : productionReport.getTaskId());
         validateReportQuantity(productionReport.getReportQuantity());
         if (productionReport.getTaskId() == null) {
             throw new RuntimeException("生产任务不能为空");
@@ -82,9 +82,11 @@ public class ProductionReportServiceImpl implements ProductionReportService {
             throw new RuntimeException("生产任务不存在");
         }
         if (!java.util.Objects.equals(task.getAssignedUserId(),productionReport.getReportUserId()) || task.getTaskStatus()==null || (task.getTaskStatus()!=1 && task.getTaskStatus()!=2)) throw new IllegalArgumentException("只有任务负责人可为已派发或生产中的任务报工");
+        foundationService.checkTaskPredecessors(productionReport.getTaskId(), false);
         productionReport.setQualifiedQuantity(0);productionReport.setDefectQuantity(0);
         validateTotalQuantity(task, null, productionReport.getReportQuantity());
         fillDefaultReportFields(productionReport);
+        reportMaterialIssue.issueForReport(productionReport.getTaskId(), productionReport.getReportQuantity(), productionReport.getReportUserId());
         productionReportMapper.insert(productionReport);
         lineStock.reported(productionReport.getTaskId(),productionReport.getId(),productionReport.getReportQuantity());
         syncTaskPlanAndOrder(productionReport.getTaskId());

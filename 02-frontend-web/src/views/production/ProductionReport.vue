@@ -501,6 +501,7 @@ const completeDrafts=useFormDrafts({reportVisible:{open:reportVisible,fields:{fo
             </select>
             <input v-else class="input mt-1" :value="authStore.currentUser?.realName" disabled />
           </label>
+          <p v-if="formMode !== 'edit'" class="text-sm text-gray-500">提交时按本次完成数量自动补领所需物料，已领物料不会重复领取。库存不足时会提示缺料，报工和领料均不保存。</p>
           <label class="field-label">本次完成数量
             <input v-model.number="form.reportQuantity" class="input mt-1" required min="1" type="number" />
           </label>

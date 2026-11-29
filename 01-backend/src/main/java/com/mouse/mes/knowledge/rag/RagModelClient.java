@@ -13,11 +13,9 @@ import java.util.*;
 
 @Component
 public class RagModelClient {
-    @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private com.mouse.mes.knowledge.KnowledgeSettings knowledgeSettings;
-    @Value("${MES_AI_BASE_URL:https://ark.cn-beijing.volces.com/api/v3}") private String base;
-    @Value("${MES_AI_MODEL:doubao-seed-2-1-lite-260915}") private String model;
-    @Value("${MES_AI_API_KEY:}") private String key;
+    @Value("${MES_AI_BASE_URL:${MES_KNOWLEDGE_MODEL_BASE_URL:https://ark.cn-beijing.volces.com/api/v3}}") private String base;
+    @Value("${MES_AI_MODEL:${MES_KNOWLEDGE_MODEL:doubao-seed-2-1-lite-260915}}") private String model;
+    @Value("${MES_AI_API_KEY:${MES_KNOWLEDGE_MODEL_API_KEY:}}") private String key;
     @Value("${MES_EMBED_BASE_URL:}") private String embedBase;
     @Value("${MES_EMBED_API_KEY:}") private String embedKey;
     @Value("${MES_EMBED_MODEL:doubao-embedding-vision-251215}") private String embedModel;
@@ -34,9 +32,10 @@ public class RagModelClient {
     public String embeddingModel() { return embedModel; }
     public String chatModel() { return model; }
     public Map<String,Object> status() {
-        return Map.of("chatConfigured", !key.isBlank(), "embeddingConfigured", !embeddingKey().isBlank(),
+        var result=new LinkedHashMap<String,Object>(Map.of("chatConfigured", !key.isBlank(), "embeddingConfigured", !embeddingKey().isBlank(),
                 "model", model, "embeddingModel", embedModel, "vectorStore", "本地MySQL向量持久化＋余弦精确检索",
-                "graphAvailable", knowledgeSettings!=null&&knowledgeSettings.isEnabled(), "maxTextLength", 12000, "totalCallLimit", totalLimit, "dimensions", 1024);
+                "graphAvailable", false, "maxTextLength", 12000, "totalCallLimit", totalLimit, "dimensions", 1024));
+        result.put("dailyCallLimit",dailyLimit);result.put("budgetIncludesGraph",true);return result;
     }
     private String embeddingKey() { return embedKey.isBlank() ? key : embedKey; }
     public void reserveGraph(long owner){reserve(owner);}
@@ -48,7 +47,7 @@ public class RagModelClient {
                 throw new IllegalStateException("任务二总调用次数已达上限，请先核对火山账单再调整MES_RAG_CALL_LIMIT");
             db.update("INSERT IGNORE INTO rag_usage(owner,day,calls) VALUES(?,CURRENT_DATE,0)", owner);
             if (db.update("UPDATE rag_usage SET calls=calls+1 WHERE owner=? AND day=CURRENT_DATE AND calls<?", owner,dailyLimit) != 1)
-                throw new IllegalStateException("今天的知识库模型调用次数已达上限，请明天再试");
+                throw new IllegalStateException("今天的知识库模型调用已达"+dailyLimit+"次，请明天再试");
         });
     }
     private JsonNode post(long owner, String url, String token, Map<String,Object> body) throws Exception {
@@ -62,6 +61,7 @@ public class RagModelClient {
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         HttpResponse<String> response;
         try { response = http.send(request, HttpResponse.BodyHandlers.ofString()); }
+        catch (InterruptedException e) {Thread.currentThread().interrupt();throw new IllegalStateException("模型请求已中断",e);}
         catch (Exception e) { throw new IllegalStateException("模型连接失败或超时；本次不自动重试，请检查网络", e); }
         if (response.statusCode() != 200) {
             // Never forward upstream error bodies, which may contain credentials or request text.
