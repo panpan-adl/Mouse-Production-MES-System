@@ -10,6 +10,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PeriodicMaintenanceService {
+    @org.springframework.beans.factory.annotation.Value("${mes.scheduling.enabled:true}")
+    private boolean schedulingEnabled = true;
     @org.springframework.beans.factory.annotation.Autowired private AssignableStaffService assignableStaff;
     private final JdbcTemplate db; private final MaintenanceService maintenance; private final TransactionTemplate tx;
     public PeriodicMaintenanceService(JdbcTemplate db,MaintenanceService maintenance,TransactionTemplate tx){this.db=db;this.maintenance=maintenance;this.tx=tx;}
@@ -27,6 +29,7 @@ public class PeriodicMaintenanceService {
     public List<Map<String,Object>> tasks(){return db.queryForList("SELECT o.*,p.name plan_name,m.status,m.start_time actual_start,m.end_time actual_end FROM mm_maintenance_occurrence o JOIN mm_maintenance_plan p ON p.id=o.plan_id JOIN t_maintenance m ON m.id=o.maintenance_id ORDER BY o.planned_at DESC");}
     @Scheduled(initialDelay=60000,fixedDelay=60000)
     public void generate(){
+        if(!schedulingEnabled)return;
         for(var row:db.queryForList("SELECT id FROM mm_maintenance_plan WHERE enabled=1")){
             long id=((Number)row.get("id")).longValue();
             try{tx.executeWithoutResult(status->{

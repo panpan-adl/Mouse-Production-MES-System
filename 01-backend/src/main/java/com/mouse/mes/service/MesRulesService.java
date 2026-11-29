@@ -13,6 +13,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Shared validations for the extended catalog and production resource gates. */
 @Service
 public class MesRulesService {
+    @org.springframework.beans.factory.annotation.Value("${mes.scheduling.enabled:true}")
+    private boolean schedulingEnabled = true;
     private final JdbcTemplate db;
     private final MaintenanceService maintenance;
     private final TransactionTemplate tx;
@@ -147,6 +149,7 @@ public class MesRulesService {
     }
     @Scheduled(fixedDelay=60000,initialDelay=15000)
     public void periodicChecks(){
+        if(!schedulingEnabled)return;
         // One transaction and unique (plan,date) protect against simultaneous worker instances.
         try {tx.executeWithoutResult(s->{
             db.queryForList("SELECT id FROM mm_guard WHERE id=1 FOR UPDATE");

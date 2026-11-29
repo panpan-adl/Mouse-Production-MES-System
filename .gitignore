@@ -26,5 +26,6 @@ npm_cache/
 /01-backend/config/application.properties
 
 /09-face-inference/local-data/
+/09-face-inference/.models/
 
 /09-face-inference/models/*.task

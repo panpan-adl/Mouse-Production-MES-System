@@ -1,6 +1,7 @@
 /** Page access follows the same job boundaries as the navigation. Server write checks remain authoritative. */
 export function canVisit(role: number, path: string): boolean {
   if (role === 9) return true
+  if (path === '/system/task2') return false
   if (!role || role < 1 || role > 11) return false
   if (path === '/knowledge' || path === '/dify-op30' || path === '/rag') return true
   if (['/', '/dashboard', '/notifications', '/user/profile', '/attendance'].includes(path)) return true

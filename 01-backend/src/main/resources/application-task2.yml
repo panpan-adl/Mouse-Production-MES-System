@@ -1,0 +1,22 @@
+mes:
+  task2:
+    enabled: true
+  scheduling:
+    enabled: false
+  product-cache:
+    enabled: true
+    ttl-seconds: 300
+    prefix: mousemes:task2:product
+
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+  data:
+    redis:
+      host: 127.0.0.1
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] ${mes.instance-id:default} %-5level %logger{36} - %msg%n"

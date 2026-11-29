@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/auth'
 import { canVisit } from '@/utils/permissions'
 
 const routes: RouteRecordRaw[] = [
+  {path:'/system/task2',component:()=>import('@/views/system/Task2Lab.vue'),meta:{requiresAuth:true,title:'负载均衡与缓存监控'}},
   {path:'/dify-op30',component:()=>import('@/views/knowledge/DifyQuality.vue'),meta:{requiresAuth:true,title:'OP30 扭矩质检'}},
   {path:'/knowledge',component:()=>import('@/views/knowledge/KnowledgeWorkspace.vue'),meta:{requiresAuth:true,title:'私有知识图谱'}},
   {path:'/rag',redirect:'/knowledge',meta:{requiresAuth:true}},

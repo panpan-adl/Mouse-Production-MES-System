@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** Stage-one master data and canonical manufacturing workflow. SQL identifiers come only from the bundled catalog. */
 @Service
 public class FoundationService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ProductCache productCache;
     @org.springframework.beans.factory.annotation.Autowired
     private AutomationService automation;
     @org.springframework.beans.factory.annotation.Autowired
@@ -116,6 +118,7 @@ public class FoundationService {
         if(key.equals("checks"))assignableStaff.require(number(values.get("owner_id")),8);
         validateBusiness(key,id,values);
         mesRules.validate(key,id,values);
+        if(key.equals("products")&&productCache!=null)productCache.beforeWrite(id);
         if(id==null) { values.putAll(r.extra());if(key.equals("check-records"))values.put("actor_id",actor);id=insert(r.table(),values); }
         else { final List<Object> args=new ArrayList<>(values.values());args.add(id);db.update("UPDATE "+r.table()+" SET "+String.join(",",values.keySet().stream().map(n->n+"=?").toList())+" WHERE id=?",args.toArray()); }
         if(key.equals("materials")&&creating)materialOrigin.created(id);
@@ -132,6 +135,7 @@ public class FoundationService {
         }
         if(key.equals("check-records"))mesRules.recordedCheck(values,id);
         if(key.equals("sops")&&number(values.get("enabled"))==1)db.update("UPDATE mm_sop SET enabled=0 WHERE product_id=? AND operation_id=? AND id<>?",values.get("product_id"),values.get("operation_id"),id);
+        if(key.equals("products")&&productCache!=null)productCache.afterWrite(id);
         audit(actor,key,"SAVE",id);return get(key,id);
     }
     private void validateBusiness(String key,Long id,Map<String,Object> v) {
@@ -224,7 +228,9 @@ public class FoundationService {
         if(key.equals("schedules"))fail(count("SELECT COUNT(*) FROM mm_task_context WHERE schedule_id=?",id)>0,"排班已用于工单");
         if(key.equals("bom-lines"))fail(count("SELECT COUNT(*) FROM mm_work_order WHERE bom_id=?",existing.get("bom_id"))>0,"BOM已冻结");
         if(key.equals("qc-lines"))fail(count("SELECT COUNT(*) FROM mm_inspection WHERE template_id=?",existing.get("template_id"))>0,"检测模板已使用");
+        if(key.equals("products")&&productCache!=null)productCache.beforeWrite(id);
         db.update("DELETE FROM "+resource.table()+" WHERE id=?",id);audit(actor,key,"DELETE",id);
+        if(key.equals("products")&&productCache!=null)productCache.afterWrite(id);
     }
     public List<Map<String,Object>> expand(long bomId,BigDecimal amount) {
         fail(amount.signum()<=0,"生产数量必须为正数");Map<String,Object> bom=get("bom-versions",bomId);

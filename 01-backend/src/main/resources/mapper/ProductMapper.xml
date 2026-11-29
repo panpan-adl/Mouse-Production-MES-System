@@ -10,7 +10,7 @@
     <select id="findByProductCode" parameterType="String" resultType="com.mouse.mes.entity.Product">
         SELECT * FROM t_product WHERE product_code = #{productCode} AND status = 1
     </select>
-    <insert id="insert" parameterType="com.mouse.mes.entity.Product">
+    <insert id="insert" parameterType="com.mouse.mes.entity.Product" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO t_product (product_code, product_name, product_type, model, specification, unit, cost_price, selling_price, description, status, create_time, update_time)
         VALUES (#{productCode}, #{productName}, #{productType}, #{model}, #{specification}, #{unit}, #{costPrice}, #{sellingPrice}, #{description}, #{status}, #{createTime}, #{updateTime})
     </insert>

@@ -1,0 +1,50 @@
+worker_processes 1;
+pid logs/nginx.pid;
+error_log logs/error.log notice;
+events { worker_connections 1024; }
+http {
+    include "{{NGINX_HOME}}/conf/mime.types";
+    default_type application/octet-stream;
+    log_format evidence escape=json
+        '{"time":"$time_iso8601","client":"$remote_addr","source":"$realip_remote_addr",'
+        '"request":"$request","status":$status,"upstream":"$upstream_addr",'
+        '"instance":"$upstream_http_x_mousemes_instance","cache":"$upstream_http_x_mousemes_cache",'
+        '"upstream_time":"$upstream_response_time"}';
+    access_log logs/access.jsonl evidence;
+    upstream mousemes {
+        {{ALGORITHM}}
+        server 127.0.0.1:8087 max_fails=1 fail_timeout=3s;
+        server 127.0.0.1:8088 max_fails=1 fail_timeout=3s;
+    }
+    server {
+        listen 127.0.0.1:8090;
+        client_max_body_size 5m;
+        root "{{RUNTIME}}/www";
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+        location /api/ {
+            proxy_pass http://mousemes;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 60s;
+            add_header X-MouseMES-Upstream $upstream_addr always;
+        }
+    }
+    # Loopback-only acceptance listener. The header simulates separate source IPs.
+    # The normal application listener above uses actual connection addresses.
+    server {
+        listen 127.0.0.1:8093;
+        set_real_ip_from 127.0.0.1;
+        real_ip_header X-Task2-Test-Client-IP;
+        location /api/ {
+            proxy_pass http://mousemes;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_read_timeout 10s;
+            add_header X-MouseMES-Upstream $upstream_addr always;
+        }
+        location / { return 404; }
+    }
+}
