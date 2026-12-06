@@ -17,7 +17,7 @@ http {
         server 127.0.0.1:8088 max_fails=1 fail_timeout=3s;
     }
     server {
-        listen 127.0.0.1:8090;
+        listen 0.0.0.0:8090;
         client_max_body_size 5m;
         root "{{RUNTIME}}/www";
         location / {

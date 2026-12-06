@@ -4,6 +4,12 @@ param(
     [string]$LabRuntime = 'D:\codex\mousemes-task2'
 )
 . (Join-Path $PSScriptRoot 'Task2-Common.ps1')
+$startupMutex = [Threading.Mutex]::new($false, 'Local\MouseMES_Task2_Startup')
+$startupAcquired = $false
+try {
+    try { $startupAcquired = $startupMutex.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $startupAcquired = $true }
+    if (-not $startupAcquired) { throw 'Task-two startup is already running. Wait for that startup to finish.' }
 $nginxVersion = '1.30.8'
 $nginxHome = Join-Path $ToolsRoot "nginx-$nginxVersion"
 $nginxExe = Join-Path $nginxHome 'nginx.exe'
@@ -124,3 +130,7 @@ if ((Get-Task2HttpStatus 'http://127.0.0.1:8090/login') -ne 200) { throw 'Nginx 
 Write-Host 'Task two is ready at http://127.0.0.1:8090/login'
 Write-Host "Nginx access evidence: $LabRuntime\logs\access.jsonl"
 Write-Host "Backend logs: $LogRoot\task2-lb-*.stdout.log"
+} finally {
+    if ($startupAcquired) { $startupMutex.ReleaseMutex() }
+    $startupMutex.Dispose()
+}

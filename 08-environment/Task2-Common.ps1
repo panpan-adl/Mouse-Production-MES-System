@@ -12,6 +12,22 @@ function Get-Task2OwnedProcess([string]$Name) {
     if ($process.Path -ne $record.path -or $process.StartTime.ToUniversalTime().Ticks -ne [long]$record.startTicks) {
         throw "Process ownership changed for $Name. The recorded PID has been reused."
     }
+    if ($Name -eq 'task2-lb-nginx') {
+        $state = Read-Task2State
+        $runtimePrefix = $state.runtime.Replace('\', '/') + '/'
+        $instances = @(Get-CimInstance Win32_Process -Filter "Name='nginx.exe'" | Where-Object {
+            $_.ExecutablePath -eq $state.nginxExe -and $_.CommandLine.Contains($runtimePrefix)
+        })
+        $instanceIds = @($instances | ForEach-Object { $_.ProcessId })
+        $masters = @($instances | Where-Object { $_.ParentProcessId -notin $instanceIds })
+        if ($masters.Count -ne 1 -or $masters[0].ProcessId -ne $process.Id) {
+            throw 'Nginx master ownership mismatch or duplicate masters. Stop duplicate project instances before switching strategies.'
+        }
+        $listener = Get-NetTCPConnection -State Listen -LocalPort 8090 -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($listener -and $listener.OwningProcess -notin $instanceIds) {
+            throw 'Port 8090 belongs to a different Nginx instance.'
+        }
+    }
     return $process
 }
 

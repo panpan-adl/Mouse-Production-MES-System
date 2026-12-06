@@ -112,7 +112,16 @@ onMounted(refresh)
         <pre>{{ command }}</pre>
         <p class="hint">在项目根目录执行，完成后刷新本页。脚本使用临时账号和产品，结束时清理；记录不会由本页伪造或自动标记通过。</p>
         <p v-if="evidence.verification" class="result-status">清理错误：{{ evidence.verification.cleanupErrors?.length || 0 }} · IP 哈希：12 个模拟来源 IP，尚未进行多台电脑实测。</p>
-        <ul class="checks"><li v-for="(check, index) in evidence.verification?.checks || []" :key="index"><span class="hit">✓ 已通过</span> {{ checkName(check.name) }}<details><summary>查看原始证据</summary><pre>{{ JSON.stringify(check, null, 2) }}</pre></details></li></ul>
+        <ul class="checks"><li v-for="(check, index) in evidence.verification?.checks || []" :key="index">
+          <span class="hit">✓ 已通过</span> {{ checkName(check.name) }}
+          <div v-if="check.accounts" class="table-wrap">
+            <p class="hint">以下为脚本生成的临时测试账号，结束时清理。监控页只向管理员开放；操作工通过业务接口参与并发访问和跨节点会话验证。</p>
+            <table><thead><tr><th>临时工号</th><th>角色</th><th>并发阶段请求</th><th>跨节点复查</th><th>node-a 总次数</th><th>node-b 总次数</th></tr></thead>
+              <tbody><tr v-for="account in check.accounts" :key="account.userCode"><td>{{ account.userCode }}</td><td>{{ account.role }}</td><td>{{ account.concurrentRequestCount }}</td><td>{{ account.crossNodeCheckCount }}</td><td>{{ account.nodeRequests['node-a'] || 0 }}</td><td>{{ account.nodeRequests['node-b'] || 0 }}</td></tr></tbody>
+            </table>
+          </div>
+          <details><summary>查看原始证据</summary><pre>{{ JSON.stringify(check, null, 2) }}</pre></details>
+        </li></ul>
         <details><summary>切换三种负载均衡策略</summary><p>在项目根目录执行以下任一命令，再刷新本页查看策略。</p><pre v-for="strategy in ['round_robin', 'least_conn', 'ip_hash']" :key="strategy">powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\08-environment\Set-Task2-Balancing.ps1 -Strategy {{ strategy }}</pre></details>
       </section>
     </div>

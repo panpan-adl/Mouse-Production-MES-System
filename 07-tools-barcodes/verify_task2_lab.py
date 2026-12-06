@@ -130,8 +130,22 @@ try:
           counts=dict(collections.Counter(replies)))
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as clients:
         shared_sessions = list(clients.map(
-            lambda token: api("/products", token)[1]["X-MouseMES-Instance"], [admin, worker] * 8))
-    check(set(shared_sessions) == {"node-a", "node-b"}, "Two users share Redis login state across nodes")
+            lambda index: (index % 2, api("/products", (admin, worker)[index % 2])[1]["X-MouseMES-Instance"]),
+            range(16)))
+    concurrent_sessions = list(shared_sessions)
+    # Confirm each individual token remains usable on both nodes, independent of
+    # how the simultaneous requests happened to interleave in round robin.
+    for index, token in enumerate((admin, worker)):
+        shared_sessions.extend((index, api("/products", token)[1]["X-MouseMES-Instance"]) for _ in range(2))
+    accounts = []
+    for index, role in enumerate(("管理员", "操作工")):
+        counts = dict(collections.Counter(node for actor, node in shared_sessions if actor == index))
+        accounts.append({"userCode": fixtures[index][2], "role": role, "temporary": True,
+                         "concurrentRequestCount": sum(actor == index for actor, _ in concurrent_sessions),
+                         "crossNodeCheckCount": 2, "nodeRequests": counts})
+    check(all(set(account["nodeRequests"]) == {"node-a", "node-b"} for account in accounts),
+          "Two users share Redis login state across nodes", accounts=accounts,
+          concurrentRequests=16, crossNodeChecks=4)
 
     evidence, _, _ = api("/task2/evidence", admin)
     check(evidence.get("state", {}).get("ports") == [8087, 8088],
