@@ -25,8 +25,8 @@ public class LotController {
     }
 
     @GetMapping("/lot-no/{lotNo}")
-    public Lot getLotByLotNo(@PathVariable String lotNo) {
-        return lotService.findByLotNo(lotNo);
+    public Lot getLotByLotNo(@PathVariable String lotNo, @RequestParam(required=false) Long materialId) {
+        return lotService.findByLotNo(lotNo,materialId);
     }
 
     @GetMapping("/material/{materialId}")
@@ -48,5 +48,11 @@ public class LotController {
     @DeleteMapping("/{id}")
     public void deleteLot(@PathVariable Long id) {
         lotService.delete(id);
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    @ResponseStatus(org.springframework.http.HttpStatus.BAD_REQUEST)
+    public Object invalid(IllegalArgumentException error) {
+        return com.mouse.mes.util.JsonResult.error(400,error.getMessage());
     }
 }

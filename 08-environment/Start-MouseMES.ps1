@@ -38,7 +38,15 @@ Write-Host 'Redis: PONG'
 $backendDir = Join-Path $ProjectRoot '01-backend'
 $frontendDir = Join-Path $ProjectRoot '02-frontend-web'
 $jar = Join-Path $backendDir "target\$ArtifactName.jar"
-if (-not $SkipBuild -or -not (Test-Path -LiteralPath $jar)) {
+$buildNeeded = -not $SkipBuild -or -not (Test-Path -LiteralPath $jar)
+if (-not $buildNeeded) {
+    $jarWrittenAt = (Get-Item -LiteralPath $jar).LastWriteTimeUtc
+    $inputs = @(Get-Item -LiteralPath (Join-Path $backendDir 'pom.xml')) +
+        @(Get-ChildItem -LiteralPath (Join-Path $backendDir 'src\main') -Recurse -File)
+    $buildNeeded = [bool]($inputs | Where-Object { $_.LastWriteTimeUtc -gt $jarWrittenAt } | Select-Object -First 1)
+    if ($buildNeeded) { Write-Host 'Backend source changed. Building the current version.' }
+}
+if ($buildNeeded) {
     Push-Location $backendDir
     try {
         & $MavenCmd "-Duser.home=$([Environment]::GetFolderPath('UserProfile'))" "-Dmaven.repo.local=$($LocalConfig.mavenRepository)" "-Dmes.artifactName=$ArtifactName" '-Dfile.encoding=UTF-8' '-DskipTests' package
@@ -53,7 +61,17 @@ if (-not (Test-Path -LiteralPath $vite)) {
         if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency installation failed.' }
     } finally { Pop-Location }
 }
-if (-not (Test-LocalPort $BackendPort)) {
+if (Test-LocalPort $BackendPort) {
+    $listener = Get-NetTCPConnection -State Listen -LocalPort $BackendPort | Select-Object -First 1
+    $running = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+    if (-not $running -or -not $running.CommandLine -or
+        $running.CommandLine.IndexOf($jar, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        throw "Port $BackendPort is running a different backend. Restart it with $ArtifactName."
+    }
+    if ($running.CreationDate.ToUniversalTime() -lt (Get-Item -LiteralPath $jar).LastWriteTimeUtc) {
+        throw "Port $BackendPort is running an older build. Restart it with $ArtifactName."
+    }
+} else {
     $backendProcess = Start-Process -FilePath $JavaExe -ArgumentList @('-Dfile.encoding=UTF-8', '-jar', "`"$jar`"", "--server.port=$BackendPort", '--server.address=127.0.0.1', '--spring.data.redis.host=127.0.0.1') -WindowStyle Hidden -WorkingDirectory $backendDir -RedirectStandardOutput (Join-Path $LogRoot ($ProcessPrefix+'backend.stdout.log')) -RedirectStandardError (Join-Path $LogRoot ($ProcessPrefix+'backend.stderr.log')) -PassThru
     Wait-LocalPort $BackendPort 60
     Save-OwnedProcess ($ProcessPrefix+'backend') $BackendPort $backendProcess.Id
@@ -91,15 +109,44 @@ if (-not (Test-LocalPort $FrontendPort)) {
     Wait-LocalPort $FrontendPort
     Save-OwnedProcess ($ProcessPrefix+'frontend') $FrontendPort
 }
-$page = Invoke-WebRequest -Uri "http://127.0.0.1:$FrontendPort/login" -UseBasicParsing -TimeoutSec 10
-if ($page.StatusCode -ne 200) { throw 'Frontend HTTP check failed.' }
-try {
-    Invoke-WebRequest -Uri "http://127.0.0.1:$BackendPort/api/materials" -UseBasicParsing -TimeoutSec 10 | Out-Null
-    throw 'Protected API accepted an unauthenticated request. Check test-mode settings.'
-} catch {
-    if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 401) { throw }
+function Get-MouseMesLocalStatus([string]$Uri) {
+    $request = [System.Net.WebRequest]::Create($Uri)
+    $request.Proxy = $null
+    $request.Timeout = 5000
+    $response = $null
+    try {
+        $response = $request.GetResponse()
+        return [int]$response.StatusCode
+    } catch [System.Net.WebException] {
+        $response = $_.Exception.Response
+        if ($null -eq $response) { throw }
+        return [int]$response.StatusCode
+    } finally {
+        if ($null -ne $response) { $response.Close() }
+    }
 }
+
+$loginUrl = "http://127.0.0.1:$FrontendPort/login"
+$deadline = [DateTime]::UtcNow.AddSeconds(40)
+do {
+    try {
+        $status = Get-MouseMesLocalStatus $loginUrl
+        if ($status -eq 200) { break }
+        $lastFailure = "HTTP $status"
+    } catch {
+        $lastFailure = $_.Exception.Message
+    }
+    Start-Sleep -Milliseconds 500
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($status -ne 200) { throw "Frontend HTTP check failed for $loginUrl ($lastFailure). See $LogRoot" }
+
+$backendStatus = Get-MouseMesLocalStatus "http://127.0.0.1:$BackendPort/api/materials"
+if ($backendStatus -eq 200) {
+    throw 'Protected API accepted an unauthenticated request. Check test-mode settings.'
+}
+if ($backendStatus -ne 401) { throw "Backend HTTP check failed (HTTP $backendStatus). See $LogRoot" }
 Write-Host ''
 Write-Host "MouseMES is ready: http://127.0.0.1:$FrontendPort/login"
+Write-Host "Backend artifact: $ArtifactName"
 Write-Host "Logs: $LogRoot"
 Write-Host 'The original database was preserved. MinIO is optional and is not started.'

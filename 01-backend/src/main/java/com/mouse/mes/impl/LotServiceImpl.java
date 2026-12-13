@@ -27,13 +27,15 @@ public class LotServiceImpl implements LotService {
 
     @Override
     public Lot findByLotNo(String lotNo) {
-        List<Lot> lots = lotMapper.findAll();
-        for (Lot lot : lots) {
-            if (lotNo.equals(lot.getLotNo())) {
-                return lot;
-            }
-        }
-        return null;
+        return findByLotNo(lotNo,null);
+    }
+
+    @Override
+    public Lot findByLotNo(String lotNo, Long materialId) {
+        List<Lot> lots=materialId==null?lotMapper.findAll():lotMapper.findByMaterialId(materialId);
+        var matches=lots.stream().filter(lot->java.util.Objects.equals(lotNo,lot.getLotNo())).toList();
+        if(matches.size()>1)throw new IllegalArgumentException("该批次号对应多种物料，请同时指定物料编号");
+        return matches.isEmpty()?null:matches.get(0);
     }
 
     @Override

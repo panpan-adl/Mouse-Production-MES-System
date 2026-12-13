@@ -36,7 +36,7 @@ def check_enrollment(image, face_row, photo_bounds=None):
             from mediapipe.tasks import python
             from mediapipe.tasks.python import vision
             _landmarker = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
-                base_options=python.BaseOptions(model_asset_path=str(model)), num_faces=2,
+                base_options=python.BaseOptions(model_asset_buffer=model.read_bytes()), num_faces=2,
                 output_face_blendshapes=True, output_facial_transformation_matrixes=True))
         except (ImportError, RuntimeError, ValueError) as error:
             raise EnrollmentRejected('录入质量检查暂不可用，请联系管理员检查人脸环境。') from error

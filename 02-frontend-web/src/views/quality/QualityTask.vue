@@ -5,8 +5,9 @@ import MainLayout from '@/components/MainLayout.vue'
 import { useAuthStore } from '@/stores/auth'
 import { canVisit } from '@/utils/permissions'
 import { foundationGroups } from '@/utils/foundationNavigation'
+import request from '@/utils/request'
 import { AlertCircle, CheckCircle, ClipboardCheck, RefreshCw, Search, Settings, FileText } from 'lucide-vue-next'
-import { productionTaskApi, qcInspectionApi, type ProductionTask, type QcInspection } from '@/api/mes'
+import { mapExecutionQcInspection, productionTaskApi, qcInspectionApi, type ProductionTask, type QcInspection } from '@/api/mes'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -17,6 +18,11 @@ const message = ref('')
 const keyword = ref('')
 const tasks = ref<ProductionTask[]>([])
 const inspections = ref<QcInspection[]>([])
+type DocumentInspectionTask = { id: number; code: string; kind: string; warehouse_name: string; pending_batches: number }
+const documentInspectionTasks = ref<DocumentInspectionTask[]>([])
+const canInspectDocuments = computed(() => [4, 9].includes(Number(auth.effectiveRoleId)))
+const releaseSourcesReady = ref(false)
+const workOrdersByTask = ref(new Map<number, number>())
 
 const passResults = ['QUALIFIED', 'CONCESSION_ACCEPT']
 const abnormalResults = ['UNQUALIFIED', 'REWORK', 'SCRAP']
@@ -26,11 +32,19 @@ const passedSourceNos = computed(() => new Set(
     .filter((item) => passResults.includes(item.result || '') && item.sourceOrderNo)
     .map((item) => item.sourceOrderNo),
 ))
+const passedTaskIds = computed(() => new Set(
+  inspections.value
+    .filter((item) => passResults.includes(item.result || '') && item.inspectionType === 'PRODUCTION' && item.sourceOrderId)
+    .map((item) => Number(item.sourceOrderId)),
+))
 
 const pendingTasks = computed(() => {
   const word = keyword.value.trim().toLowerCase()
   return tasks.value
-    .filter((task) => task.taskStatus === 3 && !passedSourceNos.value.has(task.taskNo))
+    .filter((task) => Number(task.taskStatus) === 3 && (
+      workOrdersByTask.value.has(Number(task.id)) ||
+      (!passedSourceNos.value.has(task.taskNo) && !passedTaskIds.value.has(Number(task.id)))
+    ))
     .filter((task) => {
       if (!word) return true
       return (
@@ -63,6 +77,7 @@ onMounted(loadData)
 async function loadData() {
   loading.value = true
   message.value = ''
+  releaseSourcesReady.value = false
   const errors: string[] = []
 
   const taskRequest = productionTaskApi.list()
@@ -74,16 +89,42 @@ async function loadData() {
       errors.push(`待质检生产任务加载失败：${getErrorMessage(error)}`)
     })
 
-  const inspectionRequest = qcInspectionApi.list()
-    .then((inspectionData) => {
-      inspections.value = inspectionData
+  const inspectionRequest = Promise.all([qcInspectionApi.list(), qcInspectionApi.listExecutionRecords()])
+    .then(([legacyData, executionData]) => {
+      const taskNos = new Map(tasks.value.map((task) => [Number(task.id), task.taskNo]))
+      const unifiedData = executionData.map((record) => {
+        const item = mapExecutionQcInspection(record)
+        if (record.source_type === 'TASK') item.sourceOrderNo = taskNos.get(Number(record.source_id)) || item.sourceOrderNo
+        return item
+      })
+      inspections.value = [...legacyData, ...unifiedData]
     })
     .catch((error) => {
       inspections.value = []
       errors.push(`质检异常任务加载失败：${getErrorMessage(error)}`)
     })
 
-  await Promise.all([taskRequest, inspectionRequest])
+  const documentRequest = canInspectDocuments.value
+    ? request.get<DocumentInspectionTask[]>('/mes/documents/pending-inspections')
+      .then((data) => { documentInspectionTasks.value = data })
+      .catch((error) => {
+        documentInspectionTasks.value = []
+        errors.push(`采购和发货质检任务加载失败：${getErrorMessage(error)}`)
+      })
+    : Promise.resolve()
+  const sourceRequest = qcInspectionApi.listProductionReleaseSources()
+    .then((sources) => {
+      workOrdersByTask.value = new Map(sources.map((source) => [Number(source.id), Number(source.work_order_id)]))
+      releaseSourcesReady.value = true
+    })
+    .catch((error) => { errors.push(`生产质检入口加载失败：${getErrorMessage(error)}`) })
+  await Promise.all([taskRequest, inspectionRequest, documentRequest, sourceRequest])
+  const taskNos = new Map(tasks.value.map((task) => [Number(task.id), task.taskNo]))
+  inspections.value.forEach((item) => {
+    if (item.readOnly && item.inspectionType === 'PRODUCTION' && item.sourceOrderId) {
+      item.sourceOrderNo = taskNos.get(Number(item.sourceOrderId)) || item.sourceOrderNo
+    }
+  })
   if (errors.length > 0) {
     message.value = errors.join('；')
   }
@@ -110,18 +151,35 @@ function resultClass(result?: string) {
   return 'tag-gray'
 }
 
-function goQualityCheck(task?: ProductionTask) {
+function goQualityCheck(task: ProductionTask) {
+  const workOrder = workOrdersByTask.value.get(Number(task.id))
+  if (workOrder) {
+    router.push({
+      path: '/manufacturing',
+      query: { workOrder: String(workOrder), taskId: String(task.id), taskNo: task.taskNo },
+    })
+    return
+  }
   router.push({
     path: '/quality/check',
-    query: task?.id ? { taskId: String(task.id), taskNo: task.taskNo } : undefined,
+    query: task.id ? { taskId: String(task.id), taskNo: task.taskNo } : undefined,
   })
 }
 
 function goInspectionRecord(inspection: QcInspection) {
   router.push({
     path: '/quality/check',
-    query: inspection.sourceOrderNo ? { taskNo: inspection.sourceOrderNo } : undefined,
+    query: inspection.sourceOrderId
+      ? { taskId: String(inspection.sourceOrderId), taskNo: inspection.sourceOrderNo }
+      : inspection.sourceOrderNo ? { taskNo: inspection.sourceOrderNo } : undefined,
   })
+}
+
+function documentInspectionPath(task: DocumentInspectionTask) {
+  return {
+    path: task.kind === 'PURCHASE_RECEIPT' ? '/purchase/receipts' : '/inventory/shipments',
+    query: { inspectionDocument: String(task.id) },
+  }
 }
 
 function getErrorMessage(error: unknown) {
@@ -156,6 +214,25 @@ function getErrorMessage(error: unknown) {
 
       <p v-if="message" class="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{{ message }}</p>
 
+      <section v-if="canInspectDocuments" class="panel">
+        <h2 class="mb-4 text-lg font-semibold">待放行采购收货与销售发货</h2>
+        <div class="overflow-x-auto">
+          <table class="data-table">
+            <thead><tr><th>单号</th><th>业务类型</th><th>仓库</th><th>待检批次</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="task in documentInspectionTasks" :key="task.id">
+                <td>{{ task.code }}</td>
+                <td>{{ task.kind === 'PURCHASE_RECEIPT' ? '采购收货' : '销售发货' }}</td>
+                <td>{{ task.warehouse_name }}</td>
+                <td>{{ task.pending_batches }}</td>
+                <td><router-link class="btn-primary" :to="documentInspectionPath(task)">执行检验</router-link></td>
+              </tr>
+              <tr v-if="!documentInspectionTasks.length"><td colspan="5">{{ loading ? '正在加载…' : '暂无待放行的收货或发货单' }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <div class="grid grid-cols-1 gap-4 md:grid-cols-4">
         <div class="stat-card">
           <p class="stat-label">待质检生产任务</p>
@@ -179,7 +256,7 @@ function getErrorMessage(error: unknown) {
         <div class="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 class="text-lg font-semibold text-gray-900">待质检生产任务</h2>
-            <p class="mt-1 text-sm text-gray-500">来源于操作工报工完成后的生产任务，质检员点击“登记质检”形成质检记录。</p>
+            <p class="mt-1 text-sm text-gray-500">打开待检任务，填写实测结果。工序放行后，生产进度随之更新。</p>
           </div>
           <label class="relative w-full lg:w-[420px]">
             <Search class="search-icon" />
@@ -215,9 +292,9 @@ function getErrorMessage(error: unknown) {
                 <td>{{ task.assignedUserName || '-' }}</td>
                 <td><span class="tag-yellow">待质检</span></td>
                 <td class="quality-action-column">
-                  <button class="link-btn quality-action-button" @click="goQualityCheck(task)">
+                  <button v-if="canInspectDocuments" class="link-btn quality-action-button" :disabled="!releaseSourcesReady" @click="goQualityCheck(task)">
                     <ClipboardCheck class="h-4 w-4" />
-                    登记质检
+                    {{ workOrdersByTask.has(Number(task.id)) ? '执行检验' : '登记质检' }}
                   </button>
                 </td>
               </tr>

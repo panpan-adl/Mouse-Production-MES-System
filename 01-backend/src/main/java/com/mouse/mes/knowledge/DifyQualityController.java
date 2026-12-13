@@ -73,7 +73,7 @@ public class DifyQualityController {
         return invoke(key(), Map.of("work_order", input.workOrder().strip(), "torque", input.torque()));
     }
 
-    public record ProductionInput(String code, BigDecimal torque, BigDecimal lower, BigDecimal upper) {}
+    public record ProductionInput(String code, BigDecimal torque, BigDecimal lower, BigDecimal upper, String taskNo) {}
 
     @PostMapping("/production-run")
     public Object runProduction(@RequestBody ProductionInput input, HttpServletRequest request) {
@@ -84,9 +84,12 @@ public class DifyQualityController {
             return JsonResult.error(400, "请输入有效的工单号、实测扭矩和工艺上下限，上限必须大于下限。");
         var work = production.findProductionWorkOrder(input.code());
         if (work == null) return JsonResult.error(404, "未找到该生产工单。");
-        boolean hasOp30 = production.workTasks(((Number) work.get("id")).longValue()).stream()
-                .anyMatch(task -> task.get("sequence_no") instanceof Number sequence && sequence.intValue() == 30);
-        if (!hasOp30) return JsonResult.error(400, "该工单没有第 30 道工序。");
+        var tasks = production.workTasks(((Number) work.get("id")).longValue());
+        String taskNo = input.taskNo();
+        boolean validTask = taskNo == null || taskNo.isBlank()
+                ? tasks.stream().anyMatch(task -> task.get("sequence_no") instanceof Number sequence && sequence.intValue() == 30)
+                : tasks.stream().anyMatch(task -> taskNo.equals(task.get("task_no")));
+        if (!validTask) return JsonResult.error(400, "请选择该工单所属的质检工序。");
         return invoke(productionKey(), Map.of("torque", input.torque(), "lower", input.lower(), "upper", input.upper()));
     }
 

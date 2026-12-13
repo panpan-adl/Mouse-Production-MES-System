@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 public class FoundationController {
     private final FoundationService service;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired private com.mouse.mes.service.WorkOrderInspectionService workInspections;
     public FoundationController(FoundationService service,ObjectMapper json){this.service=service;this.json=json;}
     private LoginResponse user(HttpServletRequest request){return json.convertValue(request.getAttribute("userInfo"),LoginResponse.class);}
     private long actor(HttpServletRequest request){return user(request).getId();}
@@ -23,9 +24,17 @@ public class FoundationController {
     @GetMapping("/plans") public Object plans(){return JsonResult.success(service.plans());}
     @GetMapping("/work-orders") public Object workOrders(){return JsonResult.success(service.workOrders());}
     @GetMapping("/work-orders/{id}/tasks") public Object tasks(@PathVariable("id") long id){return JsonResult.success(service.workTasks(id));}
+    @PostMapping("/work-orders/{id}/inspection-plan") public Object inspectionPlan(@PathVariable long id,HttpServletRequest req){allow(req,List.of(4));return JsonResult.success(workInspections.prepare(id,actor(req)));}
+    @PostMapping("/work-orders/{id}/inspections") public Object inspectWork(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest req)throws Exception{allow(req,List.of(4));return JsonResult.success(workInspections.inspect(id,body,actor(req)));}
     @PostMapping("/work-orders") public Object create(@RequestBody Map<String,Object> body,HttpServletRequest req)throws Exception{allow(req,List.of(1,2));return JsonResult.success(service.createWorkOrder(body,actor(req)));}
     @PutMapping("/work-orders/{id}") public Object updateWork(@PathVariable("id") long id,@RequestBody Map<String,Object> body,HttpServletRequest req){allow(req,List.of(1,2));service.updateWorkStatus(id,String.valueOf(body.get("status")));return JsonResult.success();}
     @GetMapping("/bom/{id}/expand") public Object expand(@PathVariable("id") long id,@RequestParam(name="quantity",defaultValue="1") BigDecimal quantity){return JsonResult.success(service.expand(id,quantity));}
+    @PostMapping("/products/{id}/ensure-bom") public Object ensureBom(@PathVariable long id,HttpServletRequest req){allow(req,List.of(1,2));return JsonResult.success(service.ensureBomVersion(id,actor(req)));}
+    @PostMapping("/bom/{id}/initial-components")
+    public Object saveInitialBomComponents(@PathVariable long id,@RequestBody List<FoundationService.InitialBomComponent> components,HttpServletRequest req){
+        allow(req,service.definition("bom-lines").roles());
+        return JsonResult.success(service.saveInitialBomComponents(id,components,actor(req)));
+    }
     @GetMapping("/inspections") public Object inspections(){return JsonResult.success(service.inspections());}
     @PostMapping("/inspections") public Object inspect(@RequestBody Map<String,Object> body,HttpServletRequest req)throws Exception{allow(req,List.of(4));return JsonResult.success(service.inspect(body,actor(req)));}
     @GetMapping("/{key}") public Object list(@PathVariable("key") String key,HttpServletRequest req){

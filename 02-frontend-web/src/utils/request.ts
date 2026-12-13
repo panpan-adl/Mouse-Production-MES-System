@@ -42,7 +42,7 @@ service.interceptors.request.use(
     if (error.response?.status === 401) {
       expireSession(error.config)
     }
-    const message=error.response?.data?.msg||error.message||'请求失败'
+    const message=error.response?.data?.msg||error.response?.data?.message||error.message||'请求失败'
     if(!error.config?.suppressFormError&&error.config?.method&&error.config.method!=='get')showBusinessFormError(message)
     return Promise.reject(new RequestError(message, error.response?.status, error.code))
   }
@@ -67,7 +67,7 @@ service.interceptors.response.use(
     if (error.response?.status === 401) {
       expireSession(error.config)
     }
-    const message=error.response?.data?.msg||error.message||'请求失败'
+    const message=error.response?.data?.msg||error.response?.data?.message||error.message||'请求失败'
     if(!error.config?.suppressFormError&&error.config?.method&&error.config.method!=='get')showBusinessFormError(message)
     return Promise.reject(new RequestError(message, error.response?.status, error.code))
   }

@@ -31,6 +31,31 @@ public class PurchaseOrderController {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired private com.mouse.mes.service.OrderProcurementService orderProcurement;
+
+    @GetMapping("/order-shortages/options")
+    public Object orderShortageOptions() { return JsonResult.success(orderProcurement.options()); }
+
+    @PostMapping("/order-shortages/{id}/ensure-bom")
+    public Object ensureOrderBom(@PathVariable long id, jakarta.servlet.http.HttpServletRequest http) {
+        var actor = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(http.getAttribute("userInfo"), com.mouse.mes.dto.LoginResponse.class);
+        if (!java.util.Set.of(1L,6L,9L).contains(actor.getRoleId())) return JsonResult.error(403,"当前岗位没有此操作权限");
+        try { return JsonResult.success(orderProcurement.ensureBom(id,actor.getId())); }
+        catch (IllegalArgumentException e) { return JsonResult.error(e.getMessage()); }
+    }
+
+    @GetMapping("/order-shortages/{id}")
+    public Object orderShortages(@PathVariable long id, @org.springframework.web.bind.annotation.RequestParam(required=false) Long bomId) {
+        try { return JsonResult.success(orderProcurement.preview(id,bomId)); }
+        catch (IllegalArgumentException e) { return JsonResult.error(e.getMessage()); }
+    }
+
+    @PostMapping("/order-shortages/{id}")
+    public Object createOrderShortages(@PathVariable long id, @RequestBody com.mouse.mes.service.OrderProcurementService.CreateRequest body, jakarta.servlet.http.HttpServletRequest http) {
+        var actor = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(http.getAttribute("userInfo"), com.mouse.mes.dto.LoginResponse.class);
+        try { return JsonResult.success(orderProcurement.create(id,body,actor.getId())); }
+        catch (IllegalArgumentException e) { return JsonResult.error(e.getMessage()); }
+    }
 
     /**
      * 查询全部未删除采购订单。
@@ -153,8 +178,8 @@ public class PurchaseOrderController {
         if (existing == null) {
             return JsonResult.error("采购订单不存在");
         }
-        purchaseOrderService.delete(id);
-        return JsonResult.success();
+        try { purchaseOrderService.delete(id); return JsonResult.success(); }
+        catch (IllegalArgumentException e) { return JsonResult.error(e.getMessage()); }
     }
 
     /**

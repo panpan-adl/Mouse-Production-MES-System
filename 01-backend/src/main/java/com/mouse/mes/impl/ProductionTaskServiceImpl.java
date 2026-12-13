@@ -20,6 +20,7 @@ public class ProductionTaskServiceImpl implements ProductionTaskService {
     @Autowired private com.mouse.mes.service.AssignableStaffService assignableStaff;
     private void validateAssignee(ProductionTask task){if(task.getAssignedUserId()!=null){var person=assignableStaff.require(task.getAssignedUserId(),3);task.setAssignedUserName(person.get("realName").toString());}}
     @Autowired private com.mouse.mes.service.LineStockService lineStock;
+    @Autowired private com.mouse.mes.service.ReportMaterialIssueService reportMaterialIssue;
 
     @Autowired
     private com.mouse.mes.service.FoundationService foundationService;
@@ -212,7 +213,7 @@ public class ProductionTaskServiceImpl implements ProductionTaskService {
     @Transactional
     public ProductionTask start(Long taskId, Long userId) {
         foundationService.lockTask(taskId);
-        foundationService.checkTaskPredecessors(taskId);
+        foundationService.checkTaskPredecessors(taskId, false);
         if (userId == null) {
             throw new RuntimeException("操作人不能为空");
         }
@@ -253,13 +254,14 @@ public class ProductionTaskServiceImpl implements ProductionTaskService {
             throw new RuntimeException("只有任务负责人可以报工");
         }
 
-        foundationService.checkTaskPredecessors(taskId);
+        foundationService.checkTaskPredecessors(taskId, false);
         int completedQuantity = getTaskReportedQuantity(taskId);
         int totalAfterReport = completedQuantity + reportQuantity;
         if (task.getQuantity() == null || totalAfterReport > task.getQuantity()) {
             throw new RuntimeException("累计报工数量不能超过任务数量");
         }
 
+        reportMaterialIssue.issueForReport(taskId, reportQuantity, userId);
         ProductionReport report = new ProductionReport();
         report.setTaskId(taskId);
         report.setReportUserId(userId);

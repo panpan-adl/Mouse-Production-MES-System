@@ -54,14 +54,17 @@ public class MesCompletionController {
     @GetMapping("/line-movements/{id}")public Object lineMovements(@PathVariable long id,HttpServletRequest r){allow(r,1,2,3,4,5,6,10);return JsonResult.success(line.movements(id));}
     @GetMapping("/alerts")public Object alerts(HttpServletRequest r){allow(r,1,2,5,6,10);return JsonResult.success(ops.alerts());}
     @GetMapping("/documents")public Object docs(HttpServletRequest r){allow(r,1,2,4,5,6,7,10);return JsonResult.success(documents.documents());}
+    @GetMapping("/documents/pending-inspections")public Object pendingDocumentInspections(HttpServletRequest r){allow(r,4);return JsonResult.success(documents.pendingInspections());}
     @GetMapping("/return-lots")public Object returnLots(@RequestParam String kind,@RequestParam long source,HttpServletRequest r){allow(r,1,2,4,5,6,7,10);return JsonResult.success(documents.returnLots(kind,source));}
     @GetMapping("/documents/{id}/lines")public Object docLines(@PathVariable long id,HttpServletRequest r){allow(r,1,2,4,5,6,7,10);return JsonResult.success(documents.lines(id));}
+    @PostMapping("/documents/{id}/inspection-templates")public Object inspectionTemplates(@PathVariable long id,HttpServletRequest r){allow(r,4,5);return JsonResult.success(documents.inspectionTemplates(id,user(r).getId()));}
     @PostMapping("/documents")public Object draft(@RequestBody Map<String,Object> body,HttpServletRequest r){allow(r,5);return JsonResult.success(documents.create(body,user(r).getId()));}
     @PutMapping("/documents/{id}")public Object edit(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest r){allow(r,5);documents.edit(id,body,user(r).getId());return JsonResult.success();}
-    @PostMapping("/documents/{id}/confirm")public Object confirm(@PathVariable long id,HttpServletRequest r){allow(r,5);documents.confirm(id);return JsonResult.success();}
+    @PostMapping("/documents/{id}/confirm")public Object confirm(@PathVariable long id,HttpServletRequest r){allow(r,5);documents.confirm(id,user(r).getId());return JsonResult.success();}
     @PostMapping("/documents/{id}/cancel")public Object cancel(@PathVariable long id,HttpServletRequest r){allow(r,5);documents.cancel(id);return JsonResult.success();}
     @PostMapping("/documents/{id}/post")public Object post(@PathVariable long id,HttpServletRequest r){allow(r,5);documents.post(id,user(r).getId());return JsonResult.success();}
     @PostMapping("/document-lines/{id}/inspect")public Object inspectLine(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest r)throws Exception{allow(r,4);documents.inspectLine(id,body,user(r).getId());return JsonResult.success();}
+    @PostMapping("/documents/{id}/inspect")public Object inspectDocument(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest r)throws Exception{allow(r,4);return JsonResult.success(Map.of("checked_count",documents.inspectDocument(id,body,user(r).getId())));}
     @GetMapping("/packages")public Object packages(HttpServletRequest r){allow(r,1,2,5,7);return JsonResult.success(packages.packages());}
     @PostMapping("/packages")public Object createBox(@RequestBody Map<String,Object> body,HttpServletRequest r){allow(r,5);return JsonResult.success(packages.create(body,user(r).getId()));}
     @GetMapping("/packages/{id}/contents")public Object contents(@PathVariable long id,HttpServletRequest r){allow(r,1,2,5,7);return JsonResult.success(packages.contents(id));}

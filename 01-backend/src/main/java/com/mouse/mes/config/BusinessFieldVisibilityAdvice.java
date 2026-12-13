@@ -14,6 +14,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 /** The same price boundary applies to legacy product endpoints and the new catalog. */
 @RestControllerAdvice
+@org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication(type = org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type.SERVLET)
 public class BusinessFieldVisibilityAdvice implements ResponseBodyAdvice<Object> {
     private final ObjectMapper json;private final HttpServletRequest request;
     public BusinessFieldVisibilityAdvice(ObjectMapper json,HttpServletRequest request){this.json=json;this.request=request;}

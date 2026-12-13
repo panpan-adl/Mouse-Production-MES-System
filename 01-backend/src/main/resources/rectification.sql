@@ -32,3 +32,10 @@ CREATE TABLE IF NOT EXISTS mm_maintenance_occurrence (
  planned_at DATETIME NOT NULL,UNIQUE KEY uq_plan_occurrence(plan_id,occurrence_index),UNIQUE KEY uq_maintenance(maintenance_id)
 );
 CREATE TABLE IF NOT EXISTS mm_role_profile (role_id BIGINT PRIMARY KEY,base_role_id BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS mm_order_procurement (
+  po_id BIGINT NOT NULL PRIMARY KEY,
+  order_id BIGINT NOT NULL,
+  actor_id BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_order_procurement_order(order_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

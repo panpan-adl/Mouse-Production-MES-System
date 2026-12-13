@@ -1,5 +1,8 @@
 // Shared system modules keep existing URLs and permission checks.
 export const systemSections = [
+  { title: '负载均衡与缓存监控', description: '查看 Nginx 双实例分流和 Redis 产品缓存的真实运行结果。', tabs: [
+    { path: '/system/task2', label: '负载均衡与缓存' },
+  ] },
   { title: '基础资料与配置', description: '统一维护通用基础资料、编码规则、系统参数与定时任务。', tabs: [
     { path: '/foundation/units', label: '计量单位' },
     { path: '/foundation/categories', label: '分类管理' },

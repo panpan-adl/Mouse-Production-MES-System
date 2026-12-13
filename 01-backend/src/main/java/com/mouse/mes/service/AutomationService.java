@@ -10,6 +10,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 /** Transactional outbox: only committed reports become visible to the worker. */
 @Service
 public class AutomationService {
+    @org.springframework.beans.factory.annotation.Value("${mes.scheduling.enabled:true}")
+    private boolean schedulingEnabled = true;
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
     public AutomationService(JdbcTemplate db,PlatformTransactionManager manager){this.db=db;this.tx=new TransactionTemplate(manager);}
@@ -21,6 +23,7 @@ public class AutomationService {
     }
     @Scheduled(fixedDelay=2000,initialDelay=10000)
     public void tick(){
+        if(!schedulingEnabled)return;
         try { if(db.queryForObject("SELECT COUNT(*) FROM mm_job_config WHERE code='REPORT_QC' AND enabled=1 AND (last_run IS NULL OR TIMESTAMPDIFF(SECOND,last_run,NOW())>=interval_seconds)",Integer.class)==0)return;for(int n=0;n<20;n++)if(!process())break;db.update("UPDATE mm_job_config SET last_run=NOW() WHERE code='REPORT_QC'"); }
         catch(org.springframework.dao.DataAccessException ignored){ /* Startup before additive migration: next tick retries. */ }
     }

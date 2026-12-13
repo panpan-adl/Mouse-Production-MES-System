@@ -148,6 +148,8 @@ public class MaterialRequestServiceImpl implements MaterialRequestService {
         if (!STATUS_PURCHASE_REQUESTED.equals(source.getRequestStatus())) throw new IllegalArgumentException("请先由仓库核对缺口并发送采购请求");
         fillMaterialInfoAndStock(source, false);
         if (source.getShortageQuantity().signum() <= 0) throw new IllegalArgumentException("当前库存已充足，请重新核对需求，无需采购");
+        if(db.queryForObject("SELECT COUNT(*) FROM mm_order_procurement a JOIN t_purchase_order p ON p.id=a.po_id JOIN t_purchase_order_item i ON i.po_id=p.id JOIN t_production_task t ON t.id=? JOIN t_production_plan plan ON plan.id=t.plan_id AND plan.order_id=a.order_id WHERE i.material_id=? AND p.is_deleted=0 AND p.status IN ('DRAFT','SUBMITTED','APPROVED','PARTIAL_RECEIVED') AND i.quantity>i.received_quantity",Long.class,source.getSourceTaskId(),source.getMaterialId())>0)
+            throw new IllegalArgumentException("该物料已有销售订单汇总采购，请查看对应采购单；如需补缺，请使用按销售订单汇总采购重新核算，避免重复下单");
         var lines = input.getItems();
         if (lines == null || lines.size() != 1 || lines.get(0).getUnitPrice() == null || lines.get(0).getUnitPrice().signum() < 0)
             throw new IllegalArgumentException("请填写有效的采购单价");
@@ -157,7 +159,9 @@ public class MaterialRequestServiceImpl implements MaterialRequestService {
         line.setUnitPrice(lines.get(0).getUnitPrice());
         line.setAmount(line.getQuantity().multiply(line.getUnitPrice()));
         var order = new com.mouse.mes.dto.PurchaseOrderRequest();
-        order.setPoNo("PO-MR-" + id);
+        String baseNo="PO-MR-"+id,poNo=baseNo;int revision=0;
+        while(db.queryForObject("SELECT COUNT(*) FROM t_purchase_order WHERE po_no=?",Long.class,poNo)>0)poNo=baseNo+"-R"+(++revision);
+        order.setPoNo(poNo);
         order.setSupplierId(input.getSupplierId());
         order.setOrderDate(new Date());
         order.setExpectedDate(input.getExpectedDate());
@@ -166,7 +170,7 @@ public class MaterialRequestServiceImpl implements MaterialRequestService {
         order.setRemark("来源物料请求 " + source.getRequestNo() + "；" + Objects.toString(input.getRemark(), ""));
         order.setItems(List.of(line));
         var created = purchaseOrders.create(order);
-        db.update("INSERT INTO mm_purchase_request_order(request_id,po_id) VALUES(?,?)", id, created.getId());
+        db.update("INSERT INTO mm_purchase_request_order(request_id,po_id) VALUES(?,?) ON DUPLICATE KEY UPDATE po_id=VALUES(po_id),created_at=NOW()", id, created.getId());
         source.setRequestStatus(STATUS_PURCHASE_ORDERED);
         source.setUpdatedAt(new Date());
         materialRequestMapper.update(source);

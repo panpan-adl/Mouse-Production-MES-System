@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Work-order/lot subledger: raw warehouse issues, report consumption/output and transfers. */
 @Service
 public class LineStockService {
+    static final String REPORT_STOCK_SQL = "SELECT s.* FROM mm_line_stock s JOIN t_lot l ON l.id=s.lot_id AND l.material_id=s.material_id JOIN t_material m ON m.id=s.material_id WHERE s.work_order_id=? AND s.material_id=? AND s.quantity>0 AND l.is_deleted=0 AND m.status=1 AND (l.expire_date IS NULL OR l.expire_date>NOW()) ORDER BY s.lot_id FOR UPDATE";
     @org.springframework.beans.factory.annotation.Autowired private InventoryService inventory;
     private final JdbcTemplate db;
     public LineStockService(JdbcTemplate db){this.db=db;}
@@ -63,7 +64,7 @@ public class LineStockService {
         require(!outputs.isEmpty(),"历史工单尚未建立工序耗料快照，请先核对迁移，禁止自动推算历史消耗");
         for(var use:db.queryForList("SELECT * FROM mm_work_consumption WHERE work_order_id=? AND operation_id=? ORDER BY material_id",wo,c.get("operation_id"))){
             BigDecimal remaining=dec(use.get("quantity_per_unit")).multiply(BigDecimal.valueOf(quantity));
-            var stocks=db.queryForList("SELECT * FROM mm_line_stock WHERE work_order_id=? AND material_id=? AND quantity>0 ORDER BY lot_id FOR UPDATE",wo,use.get("material_id"));
+            var stocks=db.queryForList(REPORT_STOCK_SQL,wo,use.get("material_id"));
             for(var stock:stocks){if(remaining.signum()==0)break;BigDecimal take=dec(stock.get("quantity")).min(remaining);move(wo,id(use.get("material_id")),id(stock.get("lot_id")),take.negate(),"CONSUME",report);remaining=remaining.subtract(take);}
             require(remaining.signum()==0,"工序所需线边物料不足，请补领料或完成前序生产");
         }
