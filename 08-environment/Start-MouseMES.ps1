@@ -54,9 +54,9 @@ if (-not (Test-Path -LiteralPath $vite)) {
     } finally { Pop-Location }
 }
 if (-not (Test-LocalPort $BackendPort)) {
-    Start-Process -FilePath $JavaExe -ArgumentList @('-Dfile.encoding=UTF-8', '-jar', "`"$jar`"", "--server.port=$BackendPort", '--server.address=127.0.0.1', '--spring.data.redis.host=127.0.0.1') -WindowStyle Hidden -WorkingDirectory $backendDir -RedirectStandardOutput (Join-Path $LogRoot ($ProcessPrefix+'backend.stdout.log')) -RedirectStandardError (Join-Path $LogRoot ($ProcessPrefix+'backend.stderr.log')) | Out-Null
+    $backendProcess = Start-Process -FilePath $JavaExe -ArgumentList @('-Dfile.encoding=UTF-8', '-jar', "`"$jar`"", "--server.port=$BackendPort", '--server.address=127.0.0.1', '--spring.data.redis.host=127.0.0.1') -WindowStyle Hidden -WorkingDirectory $backendDir -RedirectStandardOutput (Join-Path $LogRoot ($ProcessPrefix+'backend.stdout.log')) -RedirectStandardError (Join-Path $LogRoot ($ProcessPrefix+'backend.stderr.log')) -PassThru
     Wait-LocalPort $BackendPort 60
-    Save-OwnedProcess ($ProcessPrefix+'backend') $BackendPort
+    Save-OwnedProcess ($ProcessPrefix+'backend') $BackendPort $backendProcess.Id
 }
 $faceConfig = Join-Path $backendDir 'config\application.properties'
 $faceEnabled = (Test-Path -LiteralPath $faceConfig) -and

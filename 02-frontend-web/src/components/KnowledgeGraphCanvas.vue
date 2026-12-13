@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 interface Fact {source:string;target:string;relation:string;quote:string;chunkId:string}
-const props=defineProps<{facts:Fact[];highlighted:Fact[];selected:string;zoom:number;removed?:Fact[];entityTypes?:Record<string,string>}>()
+const props=defineProps<{facts:Fact[];highlighted:Fact[];selected:string;zoom:number;removed?:Fact[];entityTypes?:Record<string,string>;label?:string}>()
 const emit=defineEmits<{node:[name:string];edge:[fact:Fact]}>()
 const marker='kg-'+crypto.randomUUID()
 const key=(f:Fact)=>JSON.stringify([f.source,f.relation,f.target,f.chunkId])
@@ -40,7 +40,7 @@ const edges=computed(()=>{
 })
 </script>
 <template>
-<div class="graph-canvas"><svg viewBox="0 0 900 600" role="img" aria-label="私有资料知识图谱">
+<div class="graph-canvas"><svg viewBox="0 0 900 600" role="img" :aria-label="label || '私有资料知识图谱'">
   <defs><marker :id="marker" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" /></marker></defs>
   <g :transform="`translate(450 300) scale(${zoom}) translate(-450 -300)`">
     <g v-for="e in edges" :key="e.id" class="graph-edge" :class="{highlighted:e.hot,removed:removed.has(key(e.fact))}" role="button" tabindex="0" :aria-label="`查看关系：${e.fact.source} ${e.fact.relation} ${e.fact.target}`" @click="emit('edge',e.fact)" @keydown.enter="emit('edge',e.fact)" @keydown.space.prevent="emit('edge',e.fact)">

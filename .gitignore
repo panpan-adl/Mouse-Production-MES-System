@@ -5,6 +5,7 @@
 01-backend/logs/
 08-environment/config.local.json
 08-environment/knowledge.local.json
+08-environment/dify.local.json
 logs/
 **/__pycache__/
 *.py[cod]

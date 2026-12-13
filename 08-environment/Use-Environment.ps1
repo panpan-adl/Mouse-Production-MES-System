@@ -42,10 +42,13 @@ function Wait-LocalPort([int]$Port, [int]$Seconds = 45) {
     throw "Port $Port did not become ready. See $LogRoot"
 }
 
-function Save-OwnedProcess([string]$Name, [int]$Port) {
-    $listener = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $listener) { return }
-    $process = Get-Process -Id $listener.OwningProcess -ErrorAction Stop
+function Save-OwnedProcess([string]$Name, [int]$Port, [int]$ProcessId) {
+    if (-not $ProcessId) {
+        $listener = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $listener) { return }
+        $ProcessId = $listener.OwningProcess
+    }
+    $process = Get-Process -Id $ProcessId -ErrorAction Stop
     @{ name = $Name; pid = $process.Id; startTicks = $process.StartTime.ToUniversalTime().Ticks; startTime = $process.StartTime.ToUniversalTime().ToString('o'); path = $process.Path; port = $Port } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RuntimeRoot "$Name.process.json") -Encoding UTF8
 }

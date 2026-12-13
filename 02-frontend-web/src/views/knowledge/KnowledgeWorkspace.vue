@@ -5,12 +5,17 @@ import MainLayout from '@/components/MainLayout.vue'
 import PrivateFileLibrary from '@/components/PrivateFileLibrary.vue'
 import KnowledgeGraphCanvas from '@/components/KnowledgeGraphCanvas.vue'
 import KnowledgeLab from '@/components/KnowledgeLab.vue'
+import MesWorkOrderGraph from '@/components/MesWorkOrderGraph.vue'
 import request from '@/utils/request'
 import { RouterLink, useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
+const auth = useAuthStore()
+const canManageBusinessGraph = computed(() => Number(auth.effectiveRoleId) === 9)
 const activeSection = computed(() => {
   const section = route.query.section || route.hash.replace('#knowledge-', '')
+  if (section === 'business' && canManageBusinessGraph.value) return 'business'
   return section === 'experiments' || section === 'graph' ? section : 'files'
 })
 
@@ -152,14 +157,15 @@ onMounted(() => load())
     <div class="knowledge-page">
       <header class="knowledge-hero">
         <div class="hero-symbol"><Network :size="30" /></div>
-        <div class="hero-copy"><p class="eyebrow">智能与提醒 / 知识工作台</p><h1>私有知识图谱</h1><p>从私有资料中发现实体与关系，让每一次回答都有据可查。</p></div>
-        <span class="private-tag"><ShieldCheck :size="15" /> 我的私有知识库</span>
-      <nav class="knowledge-section-nav" aria-label="知识工作台区域导航"><RouterLink :to="{query:{...route.query,section:'files'},hash:''}" :class="{active:activeSection==='files'}" :aria-current="activeSection==='files'?'page':undefined"><FileText :size="16" /><span>文件资料库</span></RouterLink><RouterLink :to="{query:{...route.query,section:'experiments'},hash:''}" :class="{active:activeSection==='experiments'}" :aria-current="activeSection==='experiments'?'page':undefined"><BookOpen :size="16" /><span>知识实验与关联分析</span></RouterLink><RouterLink :to="{query:{...route.query,section:'graph'},hash:''}" :class="{active:activeSection==='graph'}" :aria-current="activeSection==='graph'?'page':undefined"><Network :size="16" /><span>知识图谱与问答</span></RouterLink></nav>
+        <div class="hero-copy"><p class="eyebrow">智能与提醒 / 知识工作台</p><h1>{{ activeSection === 'business' ? 'MES 业务图谱' : '私有知识图谱' }}</h1><p v-if="activeSection !== 'business'">从私有资料中发现实体与关系，让每一次回答都有据可查。</p></div>
+        <span v-if="activeSection !== 'business'" class="private-tag"><ShieldCheck :size="15" /> 我的私有知识库</span>
+      <nav class="knowledge-section-nav" aria-label="知识工作台区域导航"><RouterLink :to="{query:{...route.query,section:'files'},hash:''}" :class="{active:activeSection==='files'}" :aria-current="activeSection==='files'?'page':undefined"><FileText :size="16" /><span>文件资料库</span></RouterLink><RouterLink :to="{query:{...route.query,section:'experiments'},hash:''}" :class="{active:activeSection==='experiments'}" :aria-current="activeSection==='experiments'?'page':undefined"><BookOpen :size="16" /><span>知识实验与关联分析</span></RouterLink><RouterLink :to="{query:{...route.query,section:'graph'},hash:''}" :class="{active:activeSection==='graph'}" :aria-current="activeSection==='graph'?'page':undefined"><Network :size="16" /><span>知识图谱与问答</span></RouterLink><RouterLink v-if="canManageBusinessGraph" :to="{query:{section:'business'},hash:''}" :class="{active:activeSection==='business'}" :aria-current="activeSection==='business'?'page':undefined"><Network :size="16" /><span>MES 业务图谱</span></RouterLink></nav>
       </header>
 
-      <div v-if="error" class="feedback error" role="alert">{{ error }}</div>
-      <div v-if="notice" class="feedback success" role="status">{{ notice }}</div>
-      <div v-if="status && !status.enabled" class="feedback warning">知识库尚未启用。请按照任务三部署说明配置服务，再点击检测连接。</div>
+      <div v-if="error && activeSection!=='business'" class="feedback error" role="alert">{{ error }}</div>
+      <div v-if="notice && activeSection!=='business'" class="feedback success" role="status">{{ notice }}</div>
+      <div v-if="status && !status.enabled && activeSection!=='business'" class="feedback warning">知识库尚未启用。请按照任务三部署说明配置服务，再点击检测连接。</div>
+      <MesWorkOrderGraph v-if="activeSection==='business'" />
       <div v-show="activeSection==='graph'" class="connection-bar"><span :class="{ready:status?.modelConfigured}"><i />{{status?.modelConfigured ? `模型：${status.model}` : '大模型待配置'}} · {{modelConnection}}</span><span>Neo4j：{{status?.neo4j || '未检测'}}</span><button :disabled="busy || !status?.enabled || !status?.modelConfigured" @click="probeModel">测试模型</button><button :disabled="busy" @click="load(true)"><RefreshCw :size="14" />检测连接</button></div>
       <PrivateFileLibrary v-show="activeSection==='files'" id="knowledge-files" v-if="status?.enabled" :disabled="busy||labBusy" @managed="managedFiles=$event" @working="libraryBusy=$event" @changed="libraryChanged" />
       <KnowledgeLab v-show="activeSection==='experiments'" id="knowledge-experiments" v-if="status?.enabled" :documents="docs" :disabled="busy||libraryBusy" @working="labBusy=$event" @changed="load()" @types="entityTypes=$event" />
