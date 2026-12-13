@@ -10,8 +10,8 @@ const columnLabels=computed(()=>({...labels,...Object.fromEntries((props.columns
 <template><div class="overflow-x-auto border rounded-lg" :class="{'query-table-fit':fit}"><table class="min-w-full text-sm"><thead class="bg-slate-50"><tr><th v-for="c in columns" :key="c" class="text-left px-3 py-3 whitespace-nowrap">{{columnLabels[c]}}</th><th><slot name="heading"/></th></tr></thead><tbody><tr v-for="(r,i) in rows" :key="i" class="border-t"><td v-for="c in columns" :key="c" :title="String(display(r[c],c) ?? '')" class="px-3 py-2 whitespace-nowrap">{{display(r[c],c)}}</td><td class="px-3 py-2"><slot :row="r"/></td></tr></tbody></table><p v-if="!rows.length" class="p-6 text-slate-500">当前条件下没有记录。</p></div></template>
 
 <style scoped>
-.query-table-fit{overflow-x:visible;min-width:0;width:100%}
-.query-table-fit table{table-layout:fixed;width:100%;min-width:0}
+.query-table-fit{overflow-x:auto;min-width:0;max-width:100%;width:100%}
+.query-table-fit table{table-layout:auto;width:100%;min-width:960px}
 .query-table-fit th,.query-table-fit td{padding:12px 5px!important;text-align:center;vertical-align:middle;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .query-table-fit th:first-child{width:12%}
 .query-table-fit th:last-child{width:16%}

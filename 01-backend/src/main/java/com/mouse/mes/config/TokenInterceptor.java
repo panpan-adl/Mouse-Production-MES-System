@@ -87,6 +87,8 @@ public class TokenInterceptor implements HandlerInterceptor {
             redisService.delete("user:token:"+token);response.setStatus(401);response.setContentType("application/json;charset=UTF-8");response.getWriter().write(objectMapper.writeValueAsString(JsonResult.error(401,"账号状态或岗位已变更，请重新登录")));return false;
         }
         request.setAttribute("assignedRoleId",identity.getRoleId());
+        // Preserve authenticated attribution for denied actions as well as successful ones.
+        request.setAttribute("userInfo", identity);
         try{identity.setPermissionRoleId(roleAccess.effective(identity.getRoleId()));identity.setRoleId(identity.getPermissionRoleId());}
         catch(SecurityException e){response.setStatus(403);response.setContentType("application/json;charset=UTF-8");response.getWriter().write(objectMapper.writeValueAsString(JsonResult.error(403,e.getMessage())));return false;}
         if (("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod()))

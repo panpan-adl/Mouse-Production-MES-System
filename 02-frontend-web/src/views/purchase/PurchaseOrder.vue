@@ -197,6 +197,9 @@ async function loadOrders() {
   message.value = ''
   try {
     orders.value = await purchaseOrderApi.list()
+    if (detailOrder.value?.id) {
+      detailOrder.value = orders.value.find(order => order.id === detailOrder.value?.id) || null
+    }
   } catch (error: any) {
     message.value = error.message || '采购订单加载失败'
   } finally {
@@ -431,6 +434,11 @@ function validateForm() {
   const invalidItem = form.items.find((item) => !item.materialId || Number(item.quantity || 0) <= 0)
   if (invalidItem) {
     message.value = '每条采购明细都必须选择物料，并填写大于 0 的数量'
+    showBusinessFormError(message.value)
+    return false
+  }
+  if (form.items.some(item => !Number.isFinite(Number(item.unitPrice)) || Number(item.unitPrice) < 0 || Math.abs(Number(item.unitPrice) * 100 - Math.round(Number(item.unitPrice) * 100)) > 0.000001)) {
+    message.value = '采购单价必须为非负数且最多两位小数'
     showBusinessFormError(message.value)
     return false
   }
@@ -753,7 +761,7 @@ const completeDrafts=useFormDrafts({showForm:{open:showForm,fields:{form}, recor
           <div v-if="!hasDetails(detailOrder)" class="rounded-xl border border-dashed border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {{ isWarehouseManager ? '这张采购单在数据库中没有采购明细，仓管员不能补录，请联系采购员维护明细后再办理收货。' : '这张采购单在数据库中没有采购明细，不能确认收货。请点击“补录明细”保存物料、数量和单价。' }}
           </div>
-          <div v-else class="rounded-xl border border-gray-100 overflow-hidden">
+          <div v-else class="rounded-xl border border-gray-100 overflow-x-auto">
             <table class="data-table">
               <thead>
                 <tr>
@@ -885,7 +893,7 @@ const completeDrafts=useFormDrafts({showForm:{open:showForm,fields:{form}, recor
                   </option>
                 </select>
                 <input v-model.number="item.quantity" class="input" type="number" min="0" placeholder="数量" />
-                <input v-model.number="item.unitPrice" class="input" type="number" min="0" placeholder="单价" />
+                <input v-model.number="item.unitPrice" class="input" type="number" min="0" step="0.01" required aria-label="单价" placeholder="单价" />
                 <input v-model="item.remark" class="input" placeholder="备注" />
                 <button class="danger-link text-left" @click="removeItem(index)">删除</button>
               </div>

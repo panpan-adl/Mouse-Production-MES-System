@@ -33,6 +33,7 @@ public class MesCompletionController {
     @PostMapping("/reports") public Object reportDraft(@RequestBody Map<String,Object> body,HttpServletRequest r){allow(r,1,2,3);return JsonResult.success(reports.create(body,user(r).getId(),user(r).getRoleId().intValue()));}
     @PostMapping("/reports/{id}/confirm") public Object reportConfirm(@PathVariable long id,HttpServletRequest r){allow(r,1,2);reports.decide(id,true,null,user(r).getId());return JsonResult.success();}
     @PostMapping("/reports/{id}/reject") public Object reportReject(@PathVariable long id,@RequestBody Map<String,String> body,HttpServletRequest r){allow(r,1,2);reports.decide(id,false,body.get("reason"),user(r).getId());return JsonResult.success();}
+    @PostMapping("/reports/{id}/resubmit") public Object reportResubmit(@PathVariable long id,HttpServletRequest r){allow(r,3);reports.resubmit(id,user(r).getId(),user(r).getRoleId().intValue());return JsonResult.success();}
     @GetMapping("/planning")public Object planning(HttpServletRequest r){allow(r,1,2,3,4,8);return JsonResult.success(ops.planning());}
     @PostMapping("/tasks/{id}/dispatch")public Object dispatch(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest r){allow(r,1,2);ops.dispatch(id,body);return JsonResult.success();}
     @PostMapping("/tasks/{id}/split")public Object split(@PathVariable long id,@RequestBody Map<String,Object> body,HttpServletRequest r){allow(r,1,2);return JsonResult.success(ops.split(id,Math.toIntExact(FulfillmentService.n(body.get("quantity")))));}

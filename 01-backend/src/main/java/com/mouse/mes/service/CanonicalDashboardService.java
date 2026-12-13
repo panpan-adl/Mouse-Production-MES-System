@@ -24,19 +24,43 @@ public class CanonicalDashboardService {
         return Map.of("orders",orders,"plans",plans,"workOrders",works,"totalTasks",scalar("SELECT COUNT(*) FROM mm_task_context"));
     }
     public List<Map<String,Object>> recentWorkOrders(){return db.queryForList("SELECT w.id,w.code AS woNo,w.quantity AS plannedQuantity,w.status,p.product_id AS productId,p.completed_quantity AS actualQuantity FROM mm_work_order w JOIN t_production_plan p ON p.id=w.plan_id ORDER BY w.id DESC LIMIT 10");}
+    List<Map<String,Object>> scopedWorkOrders(LocalDateTime from,LocalDateTime to,String line){
+        LocalDate date=from.toLocalDate();
+        List<Object> args=new ArrayList<>(List.of(to,from,from,to,date,date,date.equals(LocalDate.now())?1:0,date));
+        String workshop="";
+        if(!line.equals("all")){
+            if(!line.startsWith("workshop:"))throw new IllegalArgumentException("请选择真实车间");
+            workshop=" AND EXISTS(SELECT 1 FROM mm_task_context c JOIN mm_station s ON s.id=c.station_id WHERE c.work_order_id=w.id AND s.workshop_id=?)";
+            args.add(Long.parseLong(line.substring(9)));
+        }
+        // A multi-day order belongs to its scheduled/actual activity dates, not just its start date.
+        return db.queryForList("""
+            SELECT w.*,p.product_name,p.completed_quantity,p.end_date,p.order_id
+            FROM mm_work_order w JOIN t_production_plan p ON p.id=w.plan_id
+            WHERE (
+                EXISTS(SELECT 1 FROM mm_task_context c JOIN mm_task_slot s ON s.task_id=c.task_id
+                       WHERE c.work_order_id=w.id AND s.start_at<? AND s.end_at>?)
+                OR EXISTS(SELECT 1 FROM mm_task_context c JOIN mm_inspection i ON i.source_id=c.task_id AND i.source_type='TASK'
+                          WHERE c.work_order_id=w.id AND i.created_at>=? AND i.created_at<?)
+                OR (p.start_date<=? AND p.end_date>=?)
+                OR (?=1 AND w.status IN ('CREATED','IN_PROGRESS') AND p.start_date<=?)
+            )
+            """+workshop+" ORDER BY w.id DESC",args.toArray());
+    }
+    double scheduledOutputQuantity(String ids,LocalDateTime from,LocalDateTime to){
+        // Compare finished-product releases with the key operation's schedule; earlier stages are WIP.
+        return scalar("SELECT COALESCE(SUM(s.quantity),0) FROM mm_task_slot s JOIN mm_task_context c ON c.task_id=s.task_id JOIN mm_operation o ON o.id=c.operation_id WHERE c.work_order_id IN ("+ids+") AND o.is_key=1 AND s.start_at<? AND s.end_at>?",to,from);
+    }
     @org.springframework.transaction.annotation.Transactional(readOnly=true)
     public Map<String,Object> production(String requestedDate,String shift,String line){
         LocalDate date=requestedDate==null||requestedDate.isBlank()?LocalDate.now():LocalDate.parse(requestedDate);
         if(!Set.of("all","day","night").contains(shift))throw new IllegalArgumentException("班次筛选无效");
         LocalDateTime from=date.atStartOfDay(),to=from.plusDays(1);
         if(shift.equals("day")){from=date.atTime(8,0);to=date.atTime(20,0);}else if(shift.equals("night")){from=date.atTime(20,0);to=from.plusHours(12);}
-        String workshop="";List<Object> scopeArgs=new ArrayList<>(List.of(date.toString()));
-        if(!line.equals("all")){if(!line.startsWith("workshop:"))throw new IllegalArgumentException("请选择真实车间");long id=Long.parseLong(line.substring(9));workshop=" AND EXISTS(SELECT 1 FROM mm_task_context c JOIN mm_station s ON s.id=c.station_id WHERE c.work_order_id=w.id AND s.workshop_id=?)";scopeArgs.add(id);}
-        String scope="SELECT w.id FROM mm_work_order w JOIN t_production_plan p ON p.id=w.plan_id WHERE COALESCE(p.start_date,DATE(w.created_at))=?"+workshop;
-        var works=db.queryForList("SELECT w.*,p.product_name,p.completed_quantity,p.end_date,p.order_id FROM mm_work_order w JOIN t_production_plan p ON p.id=w.plan_id WHERE w.id IN ("+scope+") ORDER BY w.id DESC",scopeArgs.toArray());
+        var works=scopedWorkOrders(from,to,line);
         String ids=works.isEmpty()?"0":String.join(",",works.stream().map(w->w.get("id").toString()).toList());
         String event=" FROM mm_inspection i JOIN mm_task_context c ON c.task_id=i.source_id JOIN mm_operation op ON op.id=c.operation_id JOIN mm_qc_template qt ON qt.id=i.template_id WHERE qt.phase IN ('FINAL','LAST') AND i.source_type='TASK' AND c.work_order_id IN ("+ids+")";
-        double plan=works.stream().mapToDouble(w->value(w.get("quantity"))).sum();
+        double plan=scheduledOutputQuantity(ids,from,to);
         double done=scalar("SELECT COALESCE(SUM(i.quantity),0)"+event+" AND op.is_key=1 AND i.status='RELEASED' AND i.created_at>=? AND i.created_at<?",from,to);
         var firsts=db.queryForList("SELECT i.*"+event+" AND i.id=(SELECT MIN(x.id) FROM mm_inspection x WHERE x.source_type='TASK' AND x.source_id=i.source_id) AND i.created_at>=? AND i.created_at<?",from,to);
         double inspected=firsts.stream().mapToDouble(i->value(i.get("quantity"))).sum(),passed=firsts.stream().mapToDouble(i->value(i.get("qualified_quantity"))).sum();

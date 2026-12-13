@@ -66,6 +66,7 @@ mybatis:
 logging:
   level:
     root: INFO
+    ReadWriteEvidence: ${MES_READWRITE_EVIDENCE_LEVEL:INFO}
     com.mouse.mes: DEBUG
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"

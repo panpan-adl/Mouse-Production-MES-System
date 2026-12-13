@@ -1,11 +1,11 @@
-param(
+﻿param(
     [string]$PythonExe = (Join-Path $PSScriptRoot '.venv\Scripts\python.exe'),
-    [string]$ModelsHome = 'D:\codex\tools\mouse-face-models'
+    [string]$ModelsHome = $env:MES_FACE_MODELS_HOME
 )
 $ErrorActionPreference = 'Stop'
-if (-not [IO.Path]::IsPathRooted($ModelsHome) -or [IO.Path]::GetPathRoot($ModelsHome) -ine 'D:\' -or $ModelsHome -match '[^\x20-\x7e]') {
-    throw 'Use an absolute ASCII model directory on drive D for OpenCV on Windows.'
-}
+if (-not $ModelsHome) { $ModelsHome = Join-Path $env:LOCALAPPDATA 'MouseMES\face-models' }
+if (-not [IO.Path]::IsPathRooted($ModelsHome)) { throw 'MES_FACE_MODELS_HOME must be an absolute local path.' }
+New-Item -ItemType Directory -Force -Path $ModelsHome | Out-Null
 $env:DEEPFACE_HOME = $ModelsHome
 $env:PYTHONUTF8 = '1'
 $env:PIP_CACHE_DIR = Join-Path $ModelsHome 'pip-cache'

@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp008-environment\Start-MouseMES.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp008-environment\Start-MouseMES-ReadWrite.ps1"
 if errorlevel 1 (
   echo.
   echo Startup failed. See .runtime\logs.
