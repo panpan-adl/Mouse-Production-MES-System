@@ -6,7 +6,7 @@ http {
     include "{{NGINX_HOME}}/conf/mime.types";
     default_type application/octet-stream;
     log_format evidence escape=json
-        '{"time":"$time_iso8601","client":"$remote_addr","source":"$realip_remote_addr",'
+        '{"time":"$time_iso8601","client":"$remote_addr","source":"$realip_remote_addr","listener":"$server_port",'
         '"request":"$request","status":$status,"upstream":"$upstream_addr",'
         '"instance":"$upstream_http_x_mousemes_instance","cache":"$upstream_http_x_mousemes_cache",'
         '"upstream_time":"$upstream_response_time"}';

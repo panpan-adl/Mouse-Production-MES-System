@@ -11,7 +11,7 @@ const sectionIcon=computed(()=>section.value?.title==='组织与人员'?Users:se
 const tabs=computed(()=>section.value?.tabs.filter(t=>canVisit(Number(auth.effectiveRoleId),t.path)&&auth.hasMenu(t.path))||[])
 </script>
 <template>
-  <section v-if="section" class="system-navigation" :aria-label="section.title">
+  <section v-if="section && route.path !== '/system/task2'" class="system-navigation" :aria-label="section.title">
     <div class="system-module-heading"><div class="system-module-icon"><component :is="sectionIcon" :size="23" :stroke-width="1.7" /></div><div><h1>{{section.title}}</h1><p>{{section.description}}</p></div></div>
     <nav v-if="tabs.length>1" :aria-label="`${section.title}功能`">
       <router-link v-for="tab in tabs" :key="tab.path" :to="tab.path.startsWith('/foundation/')?{path:tab.path,query:route.query}:tab.path" :class="{active:route.path===tab.path}" :aria-current="route.path===tab.path?'page':undefined">{{tab.label}}</router-link>

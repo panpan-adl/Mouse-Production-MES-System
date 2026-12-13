@@ -51,6 +51,49 @@ public class CanonicalDashboardService {
         // Compare finished-product releases with the key operation's schedule; earlier stages are WIP.
         return scalar("SELECT COALESCE(SUM(s.quantity),0) FROM mm_task_slot s JOIN mm_task_context c ON c.task_id=s.task_id JOIN mm_operation o ON o.id=c.operation_id WHERE c.work_order_id IN ("+ids+") AND o.is_key=1 AND s.start_at<? AND s.end_at>?",to,from);
     }
+
+    /**
+     * Older production-task records can exist before the fulfillment work-order layer is created.
+     * Keep the dashboard useful for that data model as well, so a real production report is
+     * visible immediately instead of leaving every KPI at zero.
+     */
+    private List<Map<String,Object>> legacyWorkOrders(LocalDate date, LocalDateTime from, LocalDateTime to) {
+        return db.queryForList("""
+                SELECT p.id,
+                       p.plan_no AS code,
+                       p.plan_quantity AS quantity,
+                       p.product_name,
+                       p.end_date,
+                       p.order_id,
+                       COALESCE(progress.completed_quantity, 0) AS completed_quantity,
+                       COALESCE(progress.period_completed_quantity, 0) AS period_completed_quantity,
+                       CASE
+                           WHEN COALESCE(progress.completed_quantity, 0) >= p.plan_quantity THEN 'PRODUCTION_COMPLETED'
+                           WHEN COALESCE(progress.completed_quantity, 0) > 0 THEN 'IN_PROGRESS'
+                           ELSE 'CREATED'
+                       END AS status
+                FROM t_production_plan p
+                LEFT JOIN (
+                    SELECT t.plan_id,
+                           SUM(r.report_quantity) AS completed_quantity,
+                           SUM(CASE WHEN r.report_time >= ? AND r.report_time < ? THEN r.report_quantity ELSE 0 END) AS period_completed_quantity
+                    FROM t_production_task t
+                    JOIN t_production_report r ON r.task_id = t.id
+                    GROUP BY t.plan_id
+                ) progress ON progress.plan_id = p.id
+                WHERE DATE(p.start_date) = ?
+                   OR EXISTS (
+                       SELECT 1
+                       FROM t_production_task t
+                       JOIN t_production_report r ON r.task_id = t.id
+                       WHERE t.plan_id = p.id
+                         AND r.report_time >= ?
+                         AND r.report_time < ?
+                   )
+                ORDER BY p.id DESC
+                """, from, to, date.toString(), from, to);
+    }
+
     @org.springframework.transaction.annotation.Transactional(readOnly=true)
     public Map<String,Object> production(String requestedDate,String shift,String line){
         LocalDate date=requestedDate==null||requestedDate.isBlank()?LocalDate.now():LocalDate.parse(requestedDate);
@@ -58,10 +101,12 @@ public class CanonicalDashboardService {
         LocalDateTime from=date.atStartOfDay(),to=from.plusDays(1);
         if(shift.equals("day")){from=date.atTime(8,0);to=date.atTime(20,0);}else if(shift.equals("night")){from=date.atTime(20,0);to=from.plusHours(12);}
         var works=scopedWorkOrders(from,to,line);
+        boolean legacyMode=works.isEmpty()&&line.equals("all");
+        if(legacyMode)works=legacyWorkOrders(date,from,to);
         String ids=works.isEmpty()?"0":String.join(",",works.stream().map(w->w.get("id").toString()).toList());
         String event=" FROM mm_inspection i JOIN mm_task_context c ON c.task_id=i.source_id JOIN mm_operation op ON op.id=c.operation_id JOIN mm_qc_template qt ON qt.id=i.template_id WHERE qt.phase IN ('FINAL','LAST') AND i.source_type='TASK' AND c.work_order_id IN ("+ids+")";
-        double plan=scheduledOutputQuantity(ids,from,to);
-        double done=scalar("SELECT COALESCE(SUM(i.quantity),0)"+event+" AND op.is_key=1 AND i.status='RELEASED' AND i.created_at>=? AND i.created_at<?",from,to);
+        double plan=legacyMode?works.stream().mapToDouble(w->value(w.get("quantity"))).sum():scheduledOutputQuantity(ids,from,to);
+        double done=legacyMode?works.stream().mapToDouble(w->value(w.get("period_completed_quantity"))).sum():scalar("SELECT COALESCE(SUM(i.quantity),0)"+event+" AND op.is_key=1 AND i.status='RELEASED' AND i.created_at>=? AND i.created_at<?",from,to);
         var firsts=db.queryForList("SELECT i.*"+event+" AND i.id=(SELECT MIN(x.id) FROM mm_inspection x WHERE x.source_type='TASK' AND x.source_id=i.source_id) AND i.created_at>=? AND i.created_at<?",from,to);
         double inspected=firsts.stream().mapToDouble(i->value(i.get("quantity"))).sum(),passed=firsts.stream().mapToDouble(i->value(i.get("qualified_quantity"))).sum();
         var shortages=db.queryForList("SELECT r.material_id,MAX(r.material_name) materialName,MAX(r.unit) unit,SUM(GREATEST(0,r.required_quantity-COALESCE((SELECT SUM(x.quantity) FROM mm_line_movement x WHERE x.work_order_id=r.work_order_id AND x.material_id=r.material_id AND x.kind IN('ISSUE','LINE_ISSUE','LINE_RETURN')),0))) requiredQuantity,COALESCE((SELECT SUM(s.quantity) FROM t_inventory s WHERE s.material_id=r.material_id AND s.is_deleted=0 AND s.warehouse_id NOT IN(SELECT id FROM t_warehouse WHERE warehouse_code='WH-A100-LINE')),0) availableQuantity FROM mm_work_material r WHERE r.work_order_id IN ("+ids+") AND (NOT EXISTS(SELECT 1 FROM mm_stock_posting p WHERE p.kind='ISSUE' AND p.source_id=r.work_order_id) OR EXISTS(SELECT 1 FROM mm_line_movement lm WHERE lm.work_order_id=r.work_order_id)) GROUP BY r.material_id");
@@ -73,12 +118,12 @@ public class CanonicalDashboardService {
             double receivedQty=scalar("SELECT COALESCE(SUM(quantity),0) FROM mm_stock_posting WHERE kind='RECEIPT' AND source_id=?",id)+scalar("SELECT COALESCE(SUM(l.quantity),0) FROM mm_document_line l JOIN mm_document d ON d.id=l.document_id WHERE d.kind='PRODUCTION_RECEIPT' AND d.source_id=? AND d.status='POSTED'",id);
             boolean isReceived=receivedQty>=value(w.get("quantity")),isShipped=w.get("order_id")!=null&&scalar("SELECT COUNT(*) FROM t_order WHERE id=? AND order_status=3",w.get("order_id"))>0;
             if(isIssued)issued++;if(isReceived)received++;if(isShipped)shipped++;boolean complete="PRODUCTION_COMPLETED".equals(w.get("status"));if(complete)completed++;
-            String status=isShipped?"已发货":isReceived?"成品已入库":receivedQty>0?"部分成品已入库":complete?"生产完成待入库":!isIssued?"待领料":"生产中";
-            String node=isShipped?"ship":isReceived||complete?"stock":!isIssued?"bom":"work";
+            String status=legacyMode?(complete?"生产完成待入库":value(w.get("completed_quantity"))>0?"生产中":"待开始"):isShipped?"已发货":isReceived?"成品已入库":receivedQty>0?"部分成品已入库":complete?"生产完成待入库":!isIssued?"待领料":"生产中";
+            String node=legacyMode?(complete?"stock":"work"):isShipped?"ship":isReceived||complete?"stock":!isIssued?"bom":"work";
             counts.merge(status,1,Integer::sum);table.add(Map.of("id",w.get("code"),"productModel",w.get("product_name"),"batchNo","FG-MO-"+id,"planQuantity",w.get("quantity"),"completedQuantity",w.get("completed_quantity"),"dueDate",w.get("end_date")==null?"":w.get("end_date").toString(),"status",status,"statusTone",isShipped||isReceived?"green":complete?"yellow":"blue","nodeKey",node));
             if(!complete&&w.get("end_date")!=null&&LocalDate.parse(w.get("end_date").toString()).isBefore(LocalDate.now()))alerts.add(Map.of("id","LATE-"+id,"time",LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")),"type","warning","title","工单逾期","content",w.get("code")+" 超过计划完成日期"));
         }
-        List<Map<String,Object>> hourly=new ArrayList<>();for(LocalDateTime h=from;h.isBefore(to);h=h.plusHours(1)){double output=scalar("SELECT COALESCE(SUM(i.quantity),0)"+event+" AND op.is_key=1 AND i.status='RELEASED' AND i.created_at>=? AND i.created_at<?",h,h.plusHours(1));hourly.add(Map.of("hour",h.format(DateTimeFormatter.ofPattern("HH")),"plan",0,"actual",output));}
+        List<Map<String,Object>> hourly=new ArrayList<>();for(LocalDateTime h=from;h.isBefore(to);h=h.plusHours(1)){double output=legacyMode?scalar("SELECT COALESCE(SUM(r.report_quantity),0) FROM t_production_report r JOIN t_production_task t ON t.id=r.task_id WHERE t.plan_id IN ("+ids+") AND r.report_time>=? AND r.report_time<?",h,h.plusHours(1)):scalar("SELECT COALESCE(SUM(i.quantity),0)"+event+" AND op.is_key=1 AND i.status='RELEASED' AND i.created_at>=? AND i.created_at<?",h,h.plusHours(1));hourly.add(Map.of("hour",h.format(DateTimeFormatter.ofPattern("HH")),"plan",0,"actual",output));}
         List<Map<String,Object>> trend=new ArrayList<>();for(int i=6;i>=0;i--){LocalDate day=date.minusDays(i);double good=scalar("SELECT COALESCE(SUM(i.qualified_quantity),0)"+event+" AND i.id=(SELECT MIN(x.id) FROM mm_inspection x WHERE x.source_type='TASK' AND x.source_id=i.source_id) AND DATE(i.created_at)=?",day.toString()),total=scalar("SELECT COALESCE(SUM(i.quantity),0)"+event+" AND i.id=(SELECT MIN(x.id) FROM mm_inspection x WHERE x.source_type='TASK' AND x.source_id=i.source_id) AND DATE(i.created_at)=?",day.toString());trend.add(Map.of("label",day.toString().substring(5),"passed",good,"failed",total-good));}
         Map<String,Object> result=new LinkedHashMap<>();result.put("filters",Map.of("date",date.toString(),"shift",shift,"line",line));result.put("updatedAt",LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
         result.put("kpis",List.of(kpi("plan","当日排程计划量",plan,"只","blue"),kpi("done","时段关键工序放行量",done,"只","green"),kpi("rate","计划达成率",rate(done,plan),"%","yellow"),kpi("pass","工序首检合格率",rate(passed,inspected),"%","green"),kpi("active","未完工工单数",works.size()-completed,"单","blue"),kpi("alerts","缺料与异常数",alerts.size(),"条","red")));

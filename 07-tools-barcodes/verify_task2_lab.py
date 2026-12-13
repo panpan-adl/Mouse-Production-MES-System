@@ -150,6 +150,11 @@ try:
     evidence, _, _ = api("/task2/evidence", admin)
     check(evidence.get("state", {}).get("ports") == [8087, 8088],
           "Verification page reads real deployment evidence")
+    live, _, _ = api("/task2/live", admin)
+    check(len(live["nodes"]) == 2 and all(node["reachable"] for node in live["nodes"]),
+          "Overview probes both real backend nodes")
+    check(all("?" not in event["path"] and "Authorization" not in event for event in live["events"]),
+          "Overview exposes bounded access evidence without credentials")
     try:
         api("/task2/evidence", worker)
         raise RuntimeError("Non-administrator unexpectedly read deployment evidence")

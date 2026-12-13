@@ -20,7 +20,9 @@ export function canVisit(role: number, path: string): boolean {
   if (path.startsWith('/foundation')) return true
   if (path === '/manufacturing') return [1, 2, 3, 4, 5].includes(role)
   if (path === '/fulfillment') return [1, 2, 3, 4, 5, 6, 7, 8, 10].includes(role)
-  if (role === 3 && path.startsWith('/production/')) return ['/production/task', '/production/equipment-status'].includes(path)
+  // 操作工需要在“生产任务”中查看任务，并在“生产报工”中提交实际完成数量。
+  // 之前遗漏了 /production/report，导致操作工即使直接访问地址也会被路由守卫重定向到大屏。
+  if (role === 3 && path.startsWith('/production/')) return ['/production/task', '/production/report', '/production/equipment-status'].includes(path)
   const domains: Record<string, number[]> = {
     production: [1, 2], quality: [1, 4, 10], inventory: [1, 5, 6, 10],
     purchase: [5, 6, 10], order: [7], equipment: [1, 2, 8, 10], system: [11],

@@ -9,6 +9,8 @@ import com.mouse.mes.mapper.ProductionReportMapper;
 import com.mouse.mes.mapper.ProductionTaskMapper;
 import com.mouse.mes.service.ProductionTaskService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +19,7 @@ import java.util.List;
 
 @Service
 public class ProductionTaskServiceImpl implements ProductionTaskService {
+    private static final Logger log = LoggerFactory.getLogger(ProductionTaskServiceImpl.class);
     @Autowired private com.mouse.mes.service.AssignableStaffService assignableStaff;
     private void validateAssignee(ProductionTask task){if(task.getAssignedUserId()!=null){var person=assignableStaff.require(task.getAssignedUserId(),3);task.setAssignedUserName(person.get("realName").toString());}}
     @Autowired private com.mouse.mes.service.LineStockService lineStock;
@@ -287,6 +290,8 @@ public class ProductionTaskServiceImpl implements ProductionTaskService {
         task.setUpdateTime(new Date());
         productionTaskMapper.update(task);
         syncPlanAndOrderAfterTaskProgress(task.getPlanId());
+        log.info("生产报工成功 taskId={}, reportId={}, userId={}, quantity={}, total={}",
+                taskId, report.getId(), userId, reportQuantity, totalAfterReport);
         return productionTaskMapper.findById(taskId);
     }
 
