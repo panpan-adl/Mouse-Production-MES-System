@@ -3,7 +3,7 @@ import { showBusinessFormError } from '@/utils/businessFormValidation'
 import { assignablePeople } from '@/api/assignment'
 import { useFormDrafts } from '@/composables/useFormDrafts'
 import { computed, defineAsyncComponent, onMounted, reactive, ref } from 'vue'
-import { PackageCheck, Play, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
+import { Download, PackageCheck, Play, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import MainLayout from '@/components/MainLayout.vue'
 import { productionReportApi, productionTaskApi, type ProductionReport, type ProductionTask } from '@/api/mes'
 import { type User } from '@/api/user'
@@ -18,6 +18,7 @@ const reports = ref<ProductionReport[]>([])
 const tasks = ref<ProductionTask[]>([])
 const workers = ref<User[]>([])
 const loading = ref(false)
+const exporting = ref(false)
 const saving = ref(false)
 const reportVisible = ref(false)
 const keyword = ref('')
@@ -102,6 +103,27 @@ async function loadData() {
     feedback.value = getErrorMessage(error)
   } finally {
     loading.value = false
+  }
+}
+
+async function exportExcel() {
+  exporting.value = true
+  feedback.value = ''
+  try {
+    const content = await productionReportApi.exportExcel()
+    const url = URL.createObjectURL(content)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `生产报工-${new Date().toISOString().slice(0, 10)}.xlsx`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(url)
+    feedback.value = '生产报工 Excel 已生成并开始下载。'
+  } catch (error) {
+    feedback.value = getErrorMessage(error)
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -347,6 +369,9 @@ const completeDrafts=useFormDrafts({reportVisible:{open:reportVisible,fields:{fo
         <div class="flex flex-wrap gap-3">
           <button v-if="canCreateReport" class="btn-primary" @click="openCreateReport">
             <Plus class="h-4 w-4" />新增报工
+          </button>
+          <button class="btn-secondary" :disabled="exporting" @click="exportExcel">
+            <Download class="h-4 w-4" :class="{ 'animate-bounce': exporting }" />{{ exporting ? '导出中…' : '导出 Excel' }}
           </button>
           <button class="btn-secondary" :disabled="loading" @click="loadData">
             <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': loading }" />刷新记录

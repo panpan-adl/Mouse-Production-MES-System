@@ -1,8 +1,15 @@
 package com.mouse.mes.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mouse.mes.dto.LoginResponse;
 import com.mouse.mes.entity.ProductionReport;
 import com.mouse.mes.service.ProductionReportService;
+import com.mouse.mes.service.ProductionReportExcelService;
+import com.mouse.mes.service.ProductionTaskService;
 import com.mouse.mes.util.JsonResult;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,6 +21,15 @@ public class ProductionReportController {
 
     @Autowired
     private ProductionReportService productionReportService;
+
+    @Autowired
+    private ProductionTaskService productionTaskService;
+
+    @Autowired
+    private ProductionReportExcelService productionReportExcelService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @GetMapping
     public JsonResult<List<ProductionReport>> getAllProductionReports() {
@@ -53,9 +69,20 @@ public class ProductionReportController {
         return JsonResult.success(productionReportService.findByReportUserId(userId));
     }
 
+    @GetMapping("/export")
+    public ResponseEntity<byte[]> exportExcel() {
+        byte[] content = productionReportExcelService.export(
+                productionReportService.findAll(), productionTaskService.findAll());
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=production-report.xlsx; filename*=UTF-8''production-report.xlsx")
+                .body(content);
+    }
+
     @PostMapping
     public JsonResult<ProductionReport> createProductionReport(@RequestBody ProductionReport productionReport, jakarta.servlet.http.HttpServletRequest http) {
-        com.mouse.mes.dto.LoginResponse actor=new com.fasterxml.jackson.databind.ObjectMapper().convertValue(http.getAttribute("userInfo"),com.mouse.mes.dto.LoginResponse.class);
+        LoginResponse actor = objectMapper.convertValue(http.getAttribute("userInfo"), LoginResponse.class);
         productionReport.setReportUserId(actor.getId());productionReport.setReportUserName(actor.getRealName());
         try {
             if (productionReport.getTaskId() == null) {
