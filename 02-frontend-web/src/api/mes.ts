@@ -533,5 +533,6 @@ export const productionReportApi = {
   byTask: (taskId: number) => request.get<ProductionReport[]>(`/production-reports/task/${taskId}`),
   create: (data: ProductionReport) => request.post<ProductionReport>('/production-reports', data),
   update: (id: number, data: Partial<ProductionReport>) => request.put<ProductionReport>(`/production-reports/${id}`, data),
+  exportExcel: () => request.get<Blob>('/production-reports/export', { responseType: 'blob' }),
 }
 
