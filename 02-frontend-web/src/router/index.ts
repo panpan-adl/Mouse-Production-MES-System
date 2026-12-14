@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/auth'
 import { canVisit } from '@/utils/permissions'
 
 const routes: RouteRecordRaw[] = [
+  {path:'/production/task/report-sheets',component:()=>import('@/views/foundation/MesOperations.vue'),meta:{requiresAuth:true,title:'独立报工单与审批',mesTab:'reports',description:'操作员提交报工单，主管审批后才计入产量并扣料；驳回后由原报工人重新提交。'}},
   {path:'/system/task2',component:()=>import('@/views/system/Task2Lab.vue'),meta:{requiresAuth:true,title:'负载均衡与缓存监控'}},
   {path:'/dify-op30',component:()=>import('@/views/knowledge/DifyQuality.vue'),meta:{requiresAuth:true,title:'OP30 扭矩质检'}},
   {path:'/rag',redirect:'/knowledge',meta:{requiresAuth:true}},

@@ -1,14 +1,17 @@
-param([switch]$CheckOnly)
+﻿param([switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 if ($CheckOnly) {
     if (!(Test-Path $python)) { throw 'Run setup first: project Python environment is missing.' }
+    & $python -c "import sys; assert sys.version_info[:2] == (3,13); import cv2, waitress, mediapipe; from deepface import DeepFace"
+    if ($LASTEXITCODE) { throw 'Local Python environment is invalid. Recreate the project .venv with Setup-Windows.ps1.' }
     & $python -m pip check
     if ($LASTEXITCODE) { throw 'Python dependency check failed.' }
     exit 0
 }
 if (!(Test-Path $python)) {
+    if (-not (Get-Command py -ErrorAction SilentlyContinue)) { throw 'Install Python 3.13 x64 with Python Launcher, then retry setup.' }
     & py -3.13 -m venv (Join-Path $PSScriptRoot '.venv')
     if ($LASTEXITCODE) { throw 'Install Python 3.13 x64 with the Python launcher, then retry.' }
 }
@@ -49,5 +52,5 @@ foreach ($name in $settings.Keys) {
     $text = $text.TrimEnd() + [Environment]::NewLine + "$name=$value" + [Environment]::NewLine
 }
 [IO.File]::WriteAllText($config, $text, [Text.UTF8Encoding]::new($false))
-Write-Host 'Face setup complete. Restart the Java backend, then run npm run dev in 02-frontend-web.'
+Write-Host 'Face setup complete. Run 09-face-inference/Start-FaceInference.ps1, then start Java and the frontend.'
 Write-Host 'On a new database, apply 04-database/face_login.sql to your MES database first.'

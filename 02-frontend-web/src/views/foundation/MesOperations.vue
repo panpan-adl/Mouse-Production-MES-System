@@ -387,6 +387,7 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
   <div v-if="!dedicated" class="mes-module-tabs" role="tablist" aria-label="运营功能"><button v-for="t in tabs" role="tab" :aria-selected="tab===t[0]" :key="t[0]" class="px-3 py-2 rounded-lg border" :class="tab===t[0]?'bg-blue-600 text-white':'bg-white'" @click="tab=t[0]">{{t[1]}}</button></div>
   <div v-if="route.path==='/purchase/receipts' && route.query.sourceId" class="mb-4 text-sm text-blue-700">当前仅显示所选采购订单的收货记录。新建收货单时自动带入该订单（需已审批）。<router-link class="ml-3 underline" to="/purchase/receipts">查看全部收货</router-link></div>
   <p v-if="!ready&&!error" class="p-5 text-sm text-gray-500">正在加载业务资料…</p>
+  <button v-if="tab==='reports'&&can(1,2,3)" type="button" class="btn-primary mb-4" :disabled="busy||!ready" @click="open('report')">新建独立报工单</button>
   <p v-if="error" role="alert" class="bg-red-50 text-red-700 p-3 rounded mb-4">{{error}}</p><p v-if="message" role="status" class="bg-green-50 text-green-700 p-3 rounded mb-4">{{message}}</p>
   <div v-if="['/inventory/in','/inventory/out'].includes(route.path)" class="mb-5 flex justify-end">
     <button v-if="can(5)&&groupedKinds.length>0" type="button" class="btn-primary" :disabled="busy||!ready" @click="open('document')">{{route.path==='/inventory/out'?'新建出库单据':'新建入库单据'}}</button>
@@ -405,7 +406,7 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
   <div v-if="dedicatedKind==='LINE_RETURN'" class="bg-blue-50 text-blue-700 border border-blue-100 rounded-xl p-4 text-sm mb-4">退料单必须关联已有领料记录且线边有余料的工单；新工单没有领料时，不能直接退料。</div>
   <p v-if="dedicated&&ready&&!rows.length&&!error" class="text-sm text-gray-500 p-5 bg-white rounded-xl border mb-4">暂无{{pageTitle}}记录，可通过上方按钮开始创建。仓储单据由仓管员执行，生产工单由生产主管下达。</p>
   <QueryTable v-if="tab!=='barcode'" :rows="fittedDocuments ? pageRows : tableRows" :columns="warehouseDocuments ? warehouseColumns : purchaseDocuments ? purchaseColumns : visibleCols" class="mes-record-table" :class="{'warehouse-document-table':warehouseDocuments}" :fit="fittedDocuments">
-    <template v-if="fittedDocuments" #heading>操作</template>
+    <template v-if="fittedDocuments||tab==='reports'" #heading>操作</template>
     <template v-if="fittedDocuments" #default="{ row: r }"><div class="flex flex-wrap items-center justify-center gap-2">
       <button type="button" class="document-view-button" @click="viewDocument(r)">查看</button>
       <button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&automaticInspectionKinds.includes(r.kind)&&can(4)" type="button" class="text-blue-600" :disabled="busy||!ready" @click="startDocumentInspection(r)">执行检验</button>
@@ -414,14 +415,19 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
       <button v-if="r.status==='CONFIRMED'&&can(5)" class="text-blue-600" :disabled="busy" @click="postDocument(r)">执行过账</button>
       <button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/cancel`))">取消</button>
     </div></template>
+    <template v-else-if="tab==='reports'" #default="{row:r}"><div class="flex gap-3 whitespace-nowrap">
+      <template v-if="r.status==='PENDING'&&can(1,2)"><button :disabled="busy" class="text-blue-600" @click="run(()=>request.post(`/mes/reports/${r.id}/confirm`))">确认报工并扣料</button><button :disabled="busy" class="text-red-600" @click="rejectReport(r)">驳回</button></template>
+      <button v-if="r.status==='REJECTED'&&Number(r.reporter_id)===Number(auth.currentUser?.id)&&can(3)" :disabled="busy" class="text-blue-600" @click="run(()=>request.post(`/mes/reports/${r.id}/resubmit`))">重新提交报工单</button>
+    </div></template>
   </QueryTable>
   <TablePagination v-if="fittedDocuments" v-model:page="page" v-model:page-size="pageSize" :total="total" :label="pageTitle" />
   <div v-if="qrImage" class="bg-white rounded-xl border p-5 my-5"><h2 class="font-semibold">生产要素二维码</h2><img :src="qrImage" alt="可扫描的生产要素二维码" width="280" height="280"/><p>{{qrContent}}</p><a :href="qrImage" download="MES-qrcode.png" class="text-blue-600">下载二维码</a></div>
-  <div v-if="!fittedDocuments&&rows.length&&['work-orders','planning','reports','rotations','nonconformities','documents','packages','line-stock','jobs','sessions'].includes(tab)" class="bg-white border rounded-xl mt-5 divide-y"><div v-for="r in (purchaseDocuments ? pageRows : rows)" :key="r.id" class="p-3 flex flex-wrap items-center gap-3"><span class="mr-auto font-medium">{{r.task_no||r.code||r.inspection_code||r.work_order_code||r.id}}</span>
+  <div v-if="!fittedDocuments&&rows.length&&['work-orders','planning','rotations','nonconformities','documents','packages','line-stock','jobs','sessions'].includes(tab)" class="bg-white border rounded-xl mt-5 divide-y"><div v-for="r in (purchaseDocuments ? pageRows : rows)" :key="r.id" class="p-3 flex flex-wrap items-center gap-3"><span class="mr-auto font-medium">{{r.task_no||r.code||r.inspection_code||r.work_order_code||r.id}}</span>
     <template v-if="tab==='work-orders'&&can(1,2)"><button class="text-blue-600" :disabled="busy||!ready" @click="open('decompose',r)">分解半成品子工单</button><router-link :to="`/manufacturing?workOrder=${r.id}`" class="text-blue-600">工序执行 →</router-link></template><template v-if="tab==='planning'"><button v-if="can(1,2)&&r.task_status<=1" class="text-blue-600" :disabled="busy||!ready" @click="open('split',r)">拆分到多工作站</button><button v-if="can(1,2)&&r.task_status<=2" class="text-blue-600" :disabled="busy||!ready" @click="open('dispatch',r)">分派/调整时间</button><button class="text-blue-600" @click="showSop(r)">查看工序SOP</button><router-link :to="`/manufacturing?workOrder=${r.work_order_id}&taskId=${r.id}`" class="text-blue-600">开工/报工/检验 →</router-link></template>
     <button v-if="tab==='rotations'&&can(1,2)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/rotations/${r.id}/generate`))">生成轮班日历</button>
     <template v-if="tab==='nonconformities'"><button v-if="r.status==='SCRAP_PENDING'&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/nonconformities/${r.id}/scrap`))">执行整批报废</button><button v-if="r.status==='OPEN'&&can(4)" class="text-blue-600" :disabled="busy||!ready" @click="open('disposition',r)">审批处置</button><button v-if="r.rework_status==='PENDING'&&can(3)" class="text-blue-600" :disabled="busy||!ready" @click="open('rework',r)">提交返工结果</button></template>
     <template v-if="tab==='reports'&&r.status==='PENDING'&&can(1,2)"><button class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/reports/${r.id}/confirm`))">确认报工并扣料</button><button class="text-red-600" @click="rejectReport(r)">驳回</button></template>
+    <button v-if="tab==='reports'&&r.status==='REJECTED'&&Number(r.reporter_id)===Number(auth.currentUser?.id)&&can(3)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/reports/${r.id}/resubmit`))">重新提交报工单</button>
     <template v-if="tab==='documents'"><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" @click="editDocument(r)">编辑头部与明细</button><button v-if="r.status==='DRAFT'&&can(5)" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/confirm`))">确认</button><button v-if="r.status==='CONFIRMED'&&can(5)" class="text-blue-600" :disabled="busy" @click="postDocument(r)">执行过账</button><button v-if="['DRAFT','CONFIRMED'].includes(r.status)&&can(5)" class="text-red-600" :disabled="busy" @click="run(()=>request.post(`/mes/documents/${r.id}/cancel`))">取消</button></template>
     <template v-if="tab==='packages'"><button class="text-blue-600" @click="showQr(r.id)">包装箱二维码</button><button class="text-blue-600" @click="show(r)">追溯箱内物料</button><template v-if="r.status==='DRAFT'&&can(5)"><button class="text-blue-600" :disabled="busy||!ready" @click="open('item',r)">装入物料</button><button class="text-blue-600" :disabled="busy||!ready" @click="open('child',r)">装入子箱</button><button class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/packages/${r.id}/confirm`))">确认装箱</button></template></template>
     <template v-if="tab==='jobs'"><router-link to="/foundation/jobs" class="text-blue-600">配置启用与间隔</router-link><button v-if="r.enabled" class="text-blue-600" :disabled="busy" @click="run(()=>request.post(`/mes/jobs/${r.code}/run`))">立即执行</button></template>
@@ -530,7 +536,7 @@ const completeDrafts=useFormDrafts({modal:{open:modal,fields:{form,docLines}, re
 .document-view-button:hover{background:#ece2d1;border-color:#c8b594}
 .document-view-button:focus-visible{outline:2px solid #a98a5d;outline-offset:2px}
 
-.warehouse-document-table :deep(th),.warehouse-document-table :deep(td){white-space:normal!important;overflow-wrap:anywhere;word-break:normal}
+.warehouse-document-table :deep(th),.warehouse-document-table :deep(td){white-space:nowrap!important;overflow-wrap:normal;word-break:normal}
 .warehouse-document-table :deep(th:last-child){width:20%}
 
 .mes-record-table :deep(.query-table-fit){min-width:0}

@@ -23,7 +23,7 @@ py -3.13 -m venv 09-face-inference/.venv
 
 在本机的 01-backend/config/application.properties 保存 mes.face.enabled=true、mes.face.secret、mes.face.key、mes.face.threshold、mes.face.margin。已有模板需沿用原密钥。该配置由 Git 忽略。
 
-日常照常启动 Java 后端，并在 02-frontend-web 执行 npm run dev。Vite 读取本机的人脸开关，并在 8091 无服务时启动本仓库的推理脚本。模型加载后即可使用 localhost:5173/login。
+日常照常启动 Java 后端，并在 02-frontend-web 执行 npm run dev。Vite 只读取人脸入口开关，不再启动 Python 服务。先运行根目录“启动人脸服务.cmd”，再启动 Java 与前端。模型加载后即可使用 localhost:5173/login。
 
 ## 验收
 
@@ -55,3 +55,17 @@ After this update restart the IDEA Java backend and the Python inference service
 照片录入：员工在个人中心选择上传照片，与摄像头录入二选一，需本人当前密码；管理员（权限角色9）在用户管理列表选择照片录脸，输入管理员自己的当前密码。仅支持不超过5MB的JPG/PNG，浏览器等比例缩放至640x480后发送。独立/enroll-photo接口执行单人脸、质量、姿态表情检查和SFace提取，不执行静态照片活体检测；登录/infer仍强制活体。跨账号重复模板会阻止保存，旧模板版本不混排。保存加密特征，不保存原始照片；操作日志记录经办人、目标账号ID及时间，不记录照片或特征。照片属于谁无法仅凭账号密码证明。Java/Python需重启加载，无数据库迁移要求。
 
 照片有效边界：浏览器不再预先补白，服务端按收到照片的实际尺寸生成边界，补白只用于固定尺寸推理。检查人脸框、五点及密集关键点的嘴唇/下巴/额头/两侧是否贴近或超出有效像素范围。此项仅为几何完整性筛查，预测关键点不证明实际可见，不具备独立捂嘴或遮挡检测能力。旧模板不自动重验。
+
+## Fresh Windows checkout / local paths
+
+Install Python 3.13 x64 with Python Launcher first. Run `启动人脸服务.cmd`: it checks imports, creates `09-face-inference/.venv` and installs dependencies when missing, prepares the landmark model, and starts the service. First setup requires network access and may take a long time. Failure must be resolved before face login is declared ready. Existing encryption keys are preserved.
+
+Python is always project-local; no developer-user paths or python-path.txt are used. Model cache defaults to `%LOCALAPPDATA%/MouseMES/face-models`; override with `MES_FACE_MODELS_HOME`. Test non-ASCII model paths on the target computer; use an ASCII local override if OpenCV cannot load them. After moving the checkout, recreate the virtual environment instead of copying it.
+
+This is a face-service bootstrap, not a complete fresh-machine MES installer: Java, Maven, Node, MySQL, Redis, database initialization and `08-environment/config.local.json` still require configuration. Face database schema must be prepared in the intended database. Do not run migrations against an unspecified database. Full readiness requires `/health` to report the expected ready/model version, Java connectivity, enrollment and login tests. Merely installing packages is insufficient.
+
+## Java startup integration
+
+When `mes.face.enabled=true`, Java checks `/health` and the expected model version at startup. On Windows, the default local endpoint (port 8091) can be started automatically with the project `.venv`. An existing healthy service is reused. Cooperating Java instances use a file lock; an occupied port is never forcibly replaced. Readiness waits up to 90 seconds, then warns while allowing password login and other business services to continue. Logs: `.runtime/face-local/java-face.stdout.log` and `java-face.stderr.log`. The Python helper remains alive across Java restarts.
+
+Run `配置人脸环境.cmd` once on a new machine before starting Java. This preserves existing keys. No dependency installation is performed implicitly by Java. Set `mes.face.autostart.enabled=false` for externally managed services; use `mes.face.autostart.project-root` if the Java working directory is outside the checkout. `mes.face.autostart.timeout-seconds` is bounded to 1–300 seconds. This mechanism cannot compensate for invalid Spring configuration, missing database schema or an invalid template encryption key.

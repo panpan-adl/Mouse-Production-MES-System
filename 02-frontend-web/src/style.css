@@ -225,7 +225,12 @@ button:disabled{cursor:not-allowed}
 .notice-note{margin-left:auto;color:#ac9264}
 .workspace-footer{padding:18px 32px 22px;display:flex;justify-content:space-between;gap:12px;color:#9aa6b4;font-size:11px;letter-spacing:.04em}
 .footer-divider{margin:0 8px;color:#c2cbd5}
-.mes-sidebar{width:var(--sidebar-width);background:var(--mes-nav);color:#c1ccdb;border-right:1px solid #1a2c43;transition:width .22s ease}
+.mes-sidebar{width:var(--sidebar-width);background:var(--mes-nav);color:#c1ccdb;border-right:1px solid #1a2c43;transition:width .22s ease;overflow-x:hidden;white-space:nowrap}
+/* Keep expanded content on one line while the sidebar width is animating. */
+.mes-sidebar nav{overflow-x:hidden}
+.mes-sidebar nav button,.mes-sidebar .sidebar-bottom button{overflow:hidden}
+.mes-sidebar nav button span,.mes-sidebar .sidebar-bottom button span{flex-shrink:0}
+.mes-sidebar .sidebar-brand>div,.mes-sidebar .sidebar-brand>button,.mes-sidebar svg{flex-shrink:0}
 .sidebar-brand{height:76px;border-bottom:1px solid #ffffff0d}
 .sidebar-brand .bg-white\/20{background:#287ee5;border-radius:10px;width:35px;height:35px;box-shadow:0 4px 12px #0002}
 .sidebar-brand .text-sm{font-size:15px;letter-spacing:.015em;line-height:1.4}

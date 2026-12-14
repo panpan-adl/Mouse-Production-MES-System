@@ -500,9 +500,7 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
             if (item.getUnitPrice() == null) {
                 item.setUnitPrice(BigDecimal.ZERO);
             }
-            if (item.getAmount() == null) {
-                item.setAmount(item.getUnitPrice().multiply(item.getQuantity()));
-            }
+            item.setAmount(item.getUnitPrice().multiply(item.getQuantity()).setScale(2, java.math.RoundingMode.HALF_UP));
             item.setReceivedQuantity(BigDecimal.ZERO);
             purchaseOrderItemMapper.insert(item);
         }
@@ -521,20 +519,21 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("采购数量必须大于0");
         }
+        if (item.getUnitPrice() != null && (item.getUnitPrice().signum() < 0
+                || item.getUnitPrice().stripTrailingZeros().scale() > 2)) {
+            throw new IllegalArgumentException("采购单价必须为非负数且最多两位小数");
+        }
     }
 
     /**
-     * 如果前端没有传订单总金额，则根据采购明细自动计算总金额。
+     * 始终按明细重新计算金额，不信任客户端传入的总额。
      */
     private BigDecimal resolveTotalAmount(BigDecimal totalAmount, List<PurchaseOrderItem> items) {
-        if (totalAmount != null) {
-            return totalAmount;
-        }
         BigDecimal total = BigDecimal.ZERO;
         for (PurchaseOrderItem item : items) {
             validateItem(item);
             BigDecimal unitPrice = item.getUnitPrice() == null ? BigDecimal.ZERO : item.getUnitPrice();
-            total = total.add(unitPrice.multiply(item.getQuantity()));
+            total = total.add(unitPrice.multiply(item.getQuantity()).setScale(2, java.math.RoundingMode.HALF_UP));
         }
         return total;
     }

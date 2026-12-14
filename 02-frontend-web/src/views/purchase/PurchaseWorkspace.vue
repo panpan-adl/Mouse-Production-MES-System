@@ -73,9 +73,9 @@ onMounted(locateRoute)
 .purchase-stage{scroll-margin-top:140px;border-bottom:1px solid #e5dfd4;padding-bottom:32px;margin-bottom:32px;min-width:0}
 .purchase-stage :deep(h1){font-size:22px}
 .purchase-stage :deep(.panel){min-width:0}
-.purchase-stage :deep(.overflow-x-auto){overflow-x:visible;min-width:0}
-.purchase-stage :deep(.data-table){width:100%;min-width:0!important;table-layout:fixed}
-.purchase-stage :deep(.data-table th),.purchase-stage :deep(.data-table td){white-space:normal!important;overflow-wrap:anywhere;padding:14px 8px!important;vertical-align:middle;text-align:center!important;line-height:1.7}
+.purchase-stage :deep(.overflow-x-auto){overflow-x:auto;min-width:0;max-width:100%}
+.purchase-stage :deep(.data-table){width:100%;min-width:980px!important;table-layout:auto}
+.purchase-stage :deep(.data-table th),.purchase-stage :deep(.data-table td){white-space:nowrap!important;overflow-wrap:normal;padding:14px 8px!important;vertical-align:middle;text-align:center!important;line-height:1.7}
 .purchase-stage :deep(.data-table .link-btn){white-space:normal;display:inline-flex;align-items:center;justify-content:center;gap:4px;margin:3px 0;max-width:100%;vertical-align:middle;line-height:1.7}
 .purchase-stage :deep(.data-table .link-btn svg){flex-shrink:0;margin-right:0}
 .purchase-stage :deep(.data-table .tag-green),.purchase-stage :deep(.data-table .tag-blue),.purchase-stage :deep(.data-table .tag-yellow),.purchase-stage :deep(.data-table .tag-red),.purchase-stage :deep(.data-table .tag-gray){white-space:normal}

@@ -1,9 +1,14 @@
-param(
+﻿param(
     [switch]$SkipBuild,
-    [string]$ToolsRoot = 'D:\codex\tools',
-    [string]$LabRuntime = 'D:\codex\mousemes-task2'
+    [string]$ToolsRoot = (Join-Path (Split-Path $PSScriptRoot -Parent) '.runtime\tools'),
+    [string]$LabRuntime = (Join-Path (Split-Path $PSScriptRoot -Parent) '.runtime\task2\nginx')
 )
 . (Join-Path $PSScriptRoot 'Task2-Common.ps1')
+if (Test-Path -LiteralPath $Task2StateFile) {
+    $previousState = Get-Content -LiteralPath $Task2StateFile -Raw | ConvertFrom-Json
+    if ($previousState.retired) { throw 'This acceptance deployment was retired. Configure the formal database and deployment before restarting.' }
+}
+
 $startupMutex = [Threading.Mutex]::new($false, 'Local\MouseMES_Task2_Startup')
 $startupAcquired = $false
 try {
@@ -14,18 +19,17 @@ $nginxVersion = '1.30.8'
 $nginxHome = Join-Path $ToolsRoot "nginx-$nginxVersion"
 $nginxExe = Join-Path $nginxHome 'nginx.exe'
 foreach ($path in @($ToolsRoot, $LabRuntime)) {
-    if (-not [IO.Path]::IsPathRooted($path) -or [IO.Path]::GetPathRoot($path) -ine 'D:\') {
-        throw 'Task-two tools and runtime paths must be on drive D.'
-    }
+    if (-not [IO.Path]::IsPathRooted($path)) { throw 'Use absolute local tools and runtime paths.' }
+    if ($path -match '[^\x20-\x7e]') { throw 'Windows Nginx needs ASCII paths. Override -ToolsRoot and -LabRuntime.' }
 }
-if ($LabRuntime -match '[^\x20-\x7e]') { throw 'Use an ASCII runtime path for Nginx on Windows.' }
 if (-not (Test-Path -LiteralPath $nginxExe)) {
     $downloads = Join-Path (Split-Path $ToolsRoot -Parent) 'downloads'
     New-Item -ItemType Directory -Path $downloads -Force | Out-Null
     $archive = Join-Path $downloads "nginx-$nginxVersion.zip"
     & curl.exe '-fL' '--connect-timeout' '15' '--max-time' '120' '--retry' '1' '-o' $archive "https://nginx.org/download/nginx-$nginxVersion.zip"
     if ($LASTEXITCODE -ne 0) { throw 'Nginx download failed.' }
-    Expand-Archive -LiteralPath $archive -DestinationPath $ToolsRoot -Force
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $ToolsRoot)
 }
 New-Item -ItemType Directory -Force -Path $Task2StateRoot, (Join-Path $LabRuntime 'conf'), (Join-Path $LabRuntime 'logs'), (Join-Path $LabRuntime 'www'), (Join-Path $LabRuntime 'temp') | Out-Null
 
@@ -117,7 +121,7 @@ if (Test-LocalPort 8090) {
     Copy-Item -LiteralPath (Join-Path $LabRuntime 'conf\round_robin.conf') -Destination (Join-Path $LabRuntime 'conf\nginx.conf') -Force
     & $nginxExe '-p' $prefix '-c' 'conf/nginx.conf' '-t'
     if ($LASTEXITCODE -ne 0) { throw 'Nginx configuration is invalid.' }
-    Start-Process -FilePath $nginxExe -ArgumentList @('-p',$prefix,'-c','conf/nginx.conf') -WindowStyle Hidden -WorkingDirectory $LabRuntime | Out-Null
+    Start-Process -FilePath $nginxExe -ArgumentList @('-p',('"'+$prefix+'"'),'-c','conf/nginx.conf') -WindowStyle Hidden -WorkingDirectory $LabRuntime | Out-Null
     Wait-LocalPort 8090
     $pidFile = Join-Path $LabRuntime 'logs\nginx.pid'
     $masterId = [int]([IO.File]::ReadAllText($pidFile).Trim())
